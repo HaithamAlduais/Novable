@@ -1,6 +1,13 @@
 #!/usr/bin/env sh
 REPO_ROOT="$(CDPATH='' cd "$(dirname "$0")/.." && pwd)"
-sh "$REPO_ROOT/.husky/ensure-pnpm.sh" || exit $?
+# shellcheck source=ensure-pnpm.sh
+. "$REPO_ROOT/.husky/ensure-pnpm.sh" || exit $?
 cd "$REPO_ROOT" || exit 1
-pnpm -C apps/readest-app lint || exit 1
-pnpm -C apps/readest-app test || exit 1
+PNPM_VER="${PNPM_BOOTSTRAP_VER:-10.33.0}"
+if [ -n "$HUSKY_PNPM_VIA_NPX" ]; then
+	npx --yes "pnpm@${PNPM_VER}" -C apps/readest-app lint || exit 1
+	npx --yes "pnpm@${PNPM_VER}" -C apps/readest-app test || exit 1
+else
+	pnpm -C apps/readest-app lint || exit 1
+	pnpm -C apps/readest-app test || exit 1
+fi

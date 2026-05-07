@@ -1,7 +1,13 @@
 #!/usr/bin/env sh
 
-# Git GUIs (GitHub Desktop, Parallels Windows VMs, etc.) run hooks with a short PATH.
-# Node/pnpm must be installed *inside that same OS* (your VM), not only on the Mac host.
+# Sourced by pre-commit / pre-push. Sets PATH and optionally HUSKY_PNPM_VIA_NPX=1
+# when global `pnpm` is missing but `npx` exists (Corepack not required).
+#
+# Do not use `return` here — this file is dot-sourced; `return` would exit the hook early.
+
+PNPM_BOOTSTRAP_VER="${PNPM_BOOTSTRAP_VER:-10.33.0}"
+
+unset HUSKY_PNPM_VIA_NPX 2>/dev/null || true
 
 prepend_if_has_node() {
 	_dir="$1"
@@ -32,24 +38,22 @@ fi
 
 export PATH
 
-if command -v pnpm >/dev/null 2>&1; then
-	exit 0
-fi
-
-if command -v corepack >/dev/null 2>&1; then
+if ! command -v pnpm >/dev/null 2>&1 && command -v corepack >/dev/null 2>&1; then
 	corepack enable >/dev/null 2>&1 || true
-	corepack prepare pnpm@10.33.0 --activate >/dev/null 2>&1 || true
+	corepack prepare "pnpm@${PNPM_BOOTSTRAP_VER}" --activate >/dev/null 2>&1 || true
 fi
 
 if command -v pnpm >/dev/null 2>&1; then
-	exit 0
+	:
+elif command -v npx >/dev/null 2>&1; then
+	export HUSKY_PNPM_VIA_NPX=1
+else
+	echo "husky: could not find pnpm or npx (Git hooks use a short PATH)." >&2
+	echo "" >&2
+	echo "Install Node.js LTS in *this* Windows (your VM), with \"Add to PATH\"." >&2
+	echo "You do not need Corepack — Node includes npx. Optionally install pnpm globally:" >&2
+	echo "  npm install -g pnpm@${PNPM_BOOTSTRAP_VER}" >&2
+	echo "" >&2
+	echo "Bypass hooks once: git push --no-verify" >&2
+	exit 127
 fi
-
-echo "husky: pnpm not found (Git hooks use a short PATH)." >&2
-echo "" >&2
-echo "If you use Parallels + GitHub Desktop in Windows: hooks run *inside the VM*." >&2
-echo "Install Node.js LTS in that Windows with \"Add to PATH\", then in Git Bash or PowerShell:" >&2
-echo "  corepack enable && corepack prepare pnpm@10.33.0 --activate" >&2
-echo "" >&2
-echo "Or bypass hooks once: git push --no-verify" >&2
-exit 127
