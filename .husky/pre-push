@@ -18,43 +18,32 @@ readest_app_root_win() {
 	esac
 }
 
-# pnpm/Node resolve Mac share to \\Mac\... UNC; Node then cannot load tsgo. Use cmd.exe
-# with a drive-letter cwd (pwd -W / cygpath -w).
+# Parallels: pnpm/Node resolve hooks to \\Mac\... UNC; Node cannot load tsgo.js from UNC.
+# Use cmd.exe with a drive-letter cwd (pwd -W). Do not require .cmd shims — pnpm layouts vary.
 case "$(uname -s 2>/dev/null)" in
 MINGW* | MSYS* | CYGWIN*)
 	READEST_WIN="$(readest_app_root_win)"
-	if [ -n "$READEST_WIN" ]; then
-		if [ -e "$READEST/node_modules/.bin/biome.cmd" ]; then
-			BIOME_REL='node_modules\.bin\biome.cmd'
-		elif [ -e "$REPO_ROOT/node_modules/.bin/biome.cmd" ]; then
-			BIOME_REL='..\..\node_modules\.bin\biome.cmd'
+	if [ -z "$READEST_WIN" ] && command -v cygpath >/dev/null 2>&1; then
+		READEST_WIN="$(cygpath -w "$READEST" 2>/dev/null)"
+	fi
+	TSGO_JS="$READEST/node_modules/@typescript/native-preview/bin/tsgo.js"
+	if [ -n "$READEST_WIN" ] && [ -f "$TSGO_JS" ]; then
+		run_cmd() {
+			cmd.exe //c "cd /d \"$READEST_WIN\" && $1" || exit $?
+		}
+		if [ -n "$HUSKY_PNPM_VIA_NPX" ]; then
+			PE="npx --yes \"pnpm@${PNPM_VER}\" exec"
 		else
-			BIOME_REL=""
+			PE="pnpm exec"
 		fi
-		if [ -e "$READEST/node_modules/.bin/dotenv.cmd" ]; then
-			DOTENV_REL='node_modules\.bin\dotenv.cmd'
-		elif [ -e "$REPO_ROOT/node_modules/.bin/dotenv.cmd" ]; then
-			DOTENV_REL='..\..\node_modules\.bin\dotenv.cmd'
-		else
-			DOTENV_REL=""
-		fi
-		if [ -e "$READEST/node_modules/.bin/vitest.cmd" ]; then
-			VITEST_REL='node_modules\.bin\vitest.cmd'
-		elif [ -e "$REPO_ROOT/node_modules/.bin/vitest.cmd" ]; then
-			VITEST_REL='..\..\node_modules\.bin\vitest.cmd'
-		else
-			VITEST_REL=""
-		fi
-		TSGO_JS="$READEST/node_modules/@typescript/native-preview/bin/tsgo.js"
-		if [ -n "$BIOME_REL" ] && [ -n "$DOTENV_REL" ] && [ -n "$VITEST_REL" ] && [ -f "$TSGO_JS" ]; then
-			run_cmd() {
-				cmd.exe //c "cd /d \"$READEST_WIN\" && $1" || exit $?
-			}
-			run_cmd "node node_modules\\@typescript\\native-preview\\bin\\tsgo.js --noEmit"
-			run_cmd "call $BIOME_REL check ."
-			run_cmd "call $DOTENV_REL -e .env -e .env.test.local -- $VITEST_REL"
-			exit 0
-		fi
+		run_cmd "node node_modules\\@typescript\\native-preview\\bin\\tsgo.js --noEmit"
+		run_cmd "$PE biome check ."
+		run_cmd "$PE dotenv -e .env -e .env.test.local -- vitest"
+		exit 0
+	fi
+	if [ -n "$READEST_WIN" ] && [ ! -f "$TSGO_JS" ]; then
+		echo "husky: missing $TSGO_JS — run pnpm install" >&2
+		exit 1
 	fi
 	;;
 esac
