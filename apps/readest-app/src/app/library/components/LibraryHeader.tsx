@@ -1,5 +1,5 @@
 import clsx from 'clsx';
-import React, { useCallback, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { FaSearch } from 'react-icons/fa';
 import { PiPlus } from 'react-icons/pi';
@@ -53,6 +53,7 @@ const LibraryHeader: React.FC<LibraryHeaderProps> = ({
   const { currentBookshelf } = useLibraryStore();
   const { isTrafficLightVisible } = useTrafficLight();
   const [searchQuery, setSearchQuery] = useState(searchParams?.get('q') ?? '');
+  const fulltextOn = searchParams?.get('fulltext') === '1';
 
   const headerRef = useRef<HTMLDivElement>(null);
   const iconSize18 = useResponsiveSize(18);
@@ -61,6 +62,10 @@ const LibraryHeader: React.FC<LibraryHeaderProps> = ({
   useShortcuts({
     onToggleSelectMode,
   });
+
+  useEffect(() => {
+    setSearchQuery(searchParams?.get('q') ?? '');
+  }, [searchParams]);
 
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const debouncedUpdateQueryParam = useCallback(
@@ -82,6 +87,16 @@ const LibraryHeader: React.FC<LibraryHeaderProps> = ({
     debouncedUpdateQueryParam(newQuery);
   };
 
+  const handleFulltextToggle = (enabled: boolean) => {
+    const params = new URLSearchParams(searchParams?.toString());
+    if (enabled) {
+      params.set('fulltext', '1');
+    } else {
+      params.delete('fulltext');
+    }
+    router.push(`?${params.toString()}`);
+  };
+
   const windowButtonVisible = appService?.hasWindowBar && !isTrafficLightVisible;
   const currentBooksCount = currentBookshelf.reduce(
     (acc, item) => acc + ('books' in item ? item.books.length : 1),
@@ -96,7 +111,7 @@ const LibraryHeader: React.FC<LibraryHeaderProps> = ({
     <div
       ref={headerRef}
       className={clsx(
-        'titlebar z-10 flex h-[52px] w-full items-center py-2 pr-4 sm:h-[48px]',
+        'titlebar z-10 flex min-h-[52px] w-full items-center py-2 pr-4 sm:min-h-[48px]',
         windowButtonVisible ? 'sm:pr-4' : 'sm:pr-6',
         isTrafficLightVisible ? 'pl-16' : 'pl-0 sm:pl-2',
       )}
@@ -109,9 +124,9 @@ const LibraryHeader: React.FC<LibraryHeaderProps> = ({
       }}
     >
       <div className='flex w-full items-center justify-between space-x-6 sm:space-x-12'>
-        <div className='exclude-title-bar-mousedown relative flex w-full items-center pl-4'>
+        <div className='exclude-title-bar-mousedown flex min-w-0 flex-grow flex-col pl-4'>
           <div className='relative flex h-9 w-full items-center sm:h-7'>
-            <span className='text-base-content/50 absolute ps-3'>
+            <span className='text-base-content/50 pointer-events-none absolute z-[1] ps-3'>
               <FaSearch className='h-4 w-4' />
             </span>
             <input
@@ -134,51 +149,61 @@ const LibraryHeader: React.FC<LibraryHeaderProps> = ({
                 'focus:outline-none focus:ring-0',
               )}
             />
-          </div>
-          <div className='text-base-content/50 absolute right-4 flex items-center space-x-2 sm:space-x-4'>
-            {searchQuery && (
-              <button
-                type='button'
-                onClick={() => {
-                  setSearchQuery('');
-                  debouncedUpdateQueryParam('');
-                }}
-                className='text-base-content/40 hover:text-base-content/60 pe-1'
-                aria-label={_('Clear Search')}
-              >
-                <IoMdCloseCircle className='h-4 w-4' />
-              </button>
-            )}
-            <span className='bg-base-content/50 mx-2 h-4 w-[0.5px]'></span>
-            <Dropdown
-              label={_('Import Books')}
-              className={clsx(
-                'exclude-title-bar-mousedown dropdown-bottom dropdown-center cursor-pointer',
+            <div className='text-base-content/50 absolute end-1 top-1/2 z-[1] flex -translate-y-1/2 items-center space-x-1 sm:end-0 sm:space-x-2'>
+              {searchQuery && (
+                <button
+                  type='button'
+                  onClick={() => {
+                    setSearchQuery('');
+                    debouncedUpdateQueryParam('');
+                  }}
+                  className='text-base-content/40 hover:text-base-content/60 pe-1'
+                  aria-label={_('Clear Search')}
+                >
+                  <IoMdCloseCircle className='h-4 w-4' />
+                </button>
               )}
-              buttonClassName='p-0 h-6 min-h-6 w-6 flex touch-target items-center justify-center !bg-transparent'
-              toggleButton={<PiPlus role='none' className='m-0.5 h-5 w-5' />}
-            >
-              <ImportMenu
-                onImportBooksFromFiles={onImportBooksFromFiles}
-                onImportBooksFromDirectory={onImportBooksFromDirectory}
-                onOpenCatalogManager={onOpenCatalogManager}
-              />
-            </Dropdown>
-            {isMobile ? null : (
-              <button
-                onClick={onToggleSelectMode}
-                aria-label={_('Select Books')}
-                title={_('Select Books')}
-                className='h-6'
-              >
-                {isSelectMode ? (
-                  <PiSelectionAllFill role='button' className='text-base-content/60 h-6 w-6' />
-                ) : (
-                  <PiSelectionAll role='button' className='text-base-content/60 h-6 w-6' />
+              <span className='bg-base-content/50 mx-1 hidden h-4 w-[0.5px] sm:mx-2 sm:inline' />
+              <Dropdown
+                label={_('Import Books')}
+                className={clsx(
+                  'exclude-title-bar-mousedown dropdown-bottom dropdown-center cursor-pointer',
                 )}
-              </button>
-            )}
+                buttonClassName='p-0 h-6 min-h-6 w-6 flex touch-target items-center justify-center !bg-transparent'
+                toggleButton={<PiPlus role='none' className='m-0.5 h-5 w-5' />}
+              >
+                <ImportMenu
+                  onImportBooksFromFiles={onImportBooksFromFiles}
+                  onImportBooksFromDirectory={onImportBooksFromDirectory}
+                  onOpenCatalogManager={onOpenCatalogManager}
+                />
+              </Dropdown>
+              {isMobile ? null : (
+                <button
+                  onClick={onToggleSelectMode}
+                  aria-label={_('Select Books')}
+                  title={_('Select Books')}
+                  className='h-6'
+                >
+                  {isSelectMode ? (
+                    <PiSelectionAllFill role='button' className='text-base-content/60 h-6 w-6' />
+                  ) : (
+                    <PiSelectionAll role='button' className='text-base-content/60 h-6 w-6' />
+                  )}
+                </button>
+              )}
+            </div>
           </div>
+          <label className='text-base-content/70 mt-1.5 flex cursor-pointer items-center gap-2 ps-1 font-sans text-xs font-light sm:ps-3'>
+            <input
+              type='checkbox'
+              className='checkbox checkbox-xs rounded border-base-content/40'
+              checked={fulltextOn}
+              onChange={(e) => handleFulltextToggle(e.target.checked)}
+              aria-label={_('Search inside books')}
+            />
+            <span>{_('Search inside books')}</span>
+          </label>
         </div>
         {isSelectMode ? (
           <div
