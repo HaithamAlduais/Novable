@@ -36,6 +36,25 @@ fi
 
 export PATH
 
+# Windows (Git Bash / MSYS): pnpm runs package scripts with cmd.exe by default.
+# CMD cannot use a UNC cwd (Parallels \\Mac\Home\...); it falls back to C:\Windows
+# and node_modules/.bin (tsgo, etc.) is no longer found. Git Bash supports UNC + &&.
+case "$(uname -s 2>/dev/null)" in
+MINGW* | MSYS* | CYGWIN*)
+	if [ -z "${npm_config_script_shell:-}" ]; then
+		if [ -x "/c/Program Files/Git/bin/bash.exe" ]; then
+			export npm_config_script_shell="/c/Program Files/Git/bin/bash.exe"
+		elif [ -x "/c/Program Files (x86)/Git/bin/bash.exe" ]; then
+			export npm_config_script_shell="/c/Program Files (x86)/Git/bin/bash.exe"
+		elif [ -n "${PROGRAMFILES:-}" ] && [ -x "$PROGRAMFILES/Git/bin/bash.exe" ]; then
+			export npm_config_script_shell="$PROGRAMFILES/Git/bin/bash.exe"
+		elif command -v bash >/dev/null 2>&1; then
+			export npm_config_script_shell="bash"
+		fi
+	fi
+	;;
+esac
+
 if ! command -v pnpm >/dev/null 2>&1 && command -v corepack >/dev/null 2>&1; then
 	corepack enable >/dev/null 2>&1 || true
 	corepack prepare "pnpm@${PNPM_BOOTSTRAP_VER}" --activate >/dev/null 2>&1 || true
