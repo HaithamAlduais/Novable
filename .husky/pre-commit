@@ -1,1 +1,5 @@
+#!/usr/bin/env sh
+REPO_ROOT="$(CDPATH='' cd "$(dirname "$0")/.." && pwd)"
+sh "$REPO_ROOT/.husky/ensure-pnpm.sh" || exit $?
+cd "$REPO_ROOT" || exit 1
 pnpm exec lint-staged
