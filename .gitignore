@@ -3,6 +3,7 @@ docker/.env
 
 # dependencies
 /node_modules
+bun.lockb
 /.pnp
 .pnp.js
 .yarn/install-state.gz
