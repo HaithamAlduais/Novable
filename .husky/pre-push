@@ -4,9 +4,61 @@ REPO_ROOT="$(CDPATH='' cd "$(dirname "$0")/.." && pwd)"
 . "$REPO_ROOT/.husky/ensure-pnpm.sh" || exit $?
 cd "$REPO_ROOT" || exit 1
 PNPM_VER="${PNPM_BOOTSTRAP_VER:-10.33.0}"
-# Avoid `pnpm run lint|test` on Windows+Parallels: pnpm resolves the package dir
-# to a UNC path and the default script shell (cmd.exe) cannot use that cwd, so
-# node_modules/.bin is not on PATH. `pnpm exec` runs bins without that cmd step.
+
+READEST="$REPO_ROOT/apps/readest-app"
+
+readest_app_root_win() {
+	case "$(uname -s 2>/dev/null)" in
+	MINGW* | MSYS*)
+		CDPATH='' cd "$READEST" && pwd -W
+		;;
+	CYGWIN*)
+		cygpath -w "$READEST" 2>/dev/null
+		;;
+	esac
+}
+
+# pnpm/Node resolve Mac share to \\Mac\... UNC; Node then cannot load tsgo. Use cmd.exe
+# with a drive-letter cwd (pwd -W / cygpath -w).
+case "$(uname -s 2>/dev/null)" in
+MINGW* | MSYS* | CYGWIN*)
+	READEST_WIN="$(readest_app_root_win)"
+	if [ -n "$READEST_WIN" ]; then
+		if [ -e "$READEST/node_modules/.bin/biome.cmd" ]; then
+			BIOME_REL='node_modules\.bin\biome.cmd'
+		elif [ -e "$REPO_ROOT/node_modules/.bin/biome.cmd" ]; then
+			BIOME_REL='..\..\node_modules\.bin\biome.cmd'
+		else
+			BIOME_REL=""
+		fi
+		if [ -e "$READEST/node_modules/.bin/dotenv.cmd" ]; then
+			DOTENV_REL='node_modules\.bin\dotenv.cmd'
+		elif [ -e "$REPO_ROOT/node_modules/.bin/dotenv.cmd" ]; then
+			DOTENV_REL='..\..\node_modules\.bin\dotenv.cmd'
+		else
+			DOTENV_REL=""
+		fi
+		if [ -e "$READEST/node_modules/.bin/vitest.cmd" ]; then
+			VITEST_REL='node_modules\.bin\vitest.cmd'
+		elif [ -e "$REPO_ROOT/node_modules/.bin/vitest.cmd" ]; then
+			VITEST_REL='..\..\node_modules\.bin\vitest.cmd'
+		else
+			VITEST_REL=""
+		fi
+		TSGO_JS="$READEST/node_modules/@typescript/native-preview/bin/tsgo.js"
+		if [ -n "$BIOME_REL" ] && [ -n "$DOTENV_REL" ] && [ -n "$VITEST_REL" ] && [ -f "$TSGO_JS" ]; then
+			run_cmd() {
+				cmd.exe //c "cd /d \"$READEST_WIN\" && $1" || exit $?
+			}
+			run_cmd "node node_modules\\@typescript\\native-preview\\bin\\tsgo.js --noEmit"
+			run_cmd "call $BIOME_REL check ."
+			run_cmd "call $DOTENV_REL -e .env -e .env.test.local -- $VITEST_REL"
+			exit 0
+		fi
+	fi
+	;;
+esac
+
 if [ -n "$HUSKY_PNPM_VIA_NPX" ]; then
 	npx --yes "pnpm@${PNPM_VER}" -C apps/readest-app exec tsgo --noEmit || exit 1
 	npx --yes "pnpm@${PNPM_VER}" -C apps/readest-app exec biome check . || exit 1
