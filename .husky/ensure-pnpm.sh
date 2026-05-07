@@ -9,17 +9,15 @@ PNPM_BOOTSTRAP_VER="${PNPM_BOOTSTRAP_VER:-10.33.0}"
 
 unset HUSKY_PNPM_VIA_NPX 2>/dev/null || true
 
-prepend_if_has_node() {
-	_dir="$1"
-	if [ -x "$_dir/node.exe" ] || [ -x "$_dir/node" ]; then
-		PATH="$_dir:$PATH"
-	fi
-}
+# Git GUIs / VMs often launch hooks with a short PATH.
 
 case "$(uname -s 2>/dev/null)" in
 MINGW* | MSYS* | CYGWIN*)
-	prepend_if_has_node "/c/Program Files/nodejs"
-	prepend_if_has_node "/c/Program Files (x86)/nodejs"
+	# Always prepend — hooks often lack Node on PATH even when Node is installed.
+	PATH="/c/Program Files/nodejs:/c/Program Files (x86)/nodejs:$PATH"
+	if [ -d "/c/ProgramData/chocolatey/bin" ]; then
+		PATH="/c/ProgramData/chocolatey/bin:$PATH"
+	fi
 	if [ -n "$LOCALAPPDATA" ]; then
 		PATH="$LOCALAPPDATA/pnpm:$PATH"
 		PATH="$LOCALAPPDATA/Microsoft/WinGet/Links:$PATH"
@@ -50,9 +48,11 @@ elif command -v npx >/dev/null 2>&1; then
 else
 	echo "husky: could not find pnpm or npx (Git hooks use a short PATH)." >&2
 	echo "" >&2
-	echo "Install Node.js LTS in *this* Windows (your VM), with \"Add to PATH\"." >&2
-	echo "You do not need Corepack — Node includes npx. Optionally install pnpm globally:" >&2
-	echo "  npm install -g pnpm@${PNPM_BOOTSTRAP_VER}" >&2
+	echo "Install Node.js LTS *inside this Windows VM* from https://nodejs.org" >&2
+	echo "(tick \"Add to PATH\"). Corepack is optional — Node includes npx." >&2
+	echo "Then fully quit and reopen GitHub Desktop (PATH is cached)." >&2
+	echo "" >&2
+	echo "Optional global pnpm: npm install -g pnpm@${PNPM_BOOTSTRAP_VER}" >&2
 	echo "" >&2
 	echo "Bypass hooks once: git push --no-verify" >&2
 	exit 127
