@@ -6,3 +6,5 @@ export * from './GeminiTTSClient';
 export * from './NativeTTSClient';
 export * from './TTSController';
 export * from './TTSData';
+export * from './speaker';
+export * from './preparedSectionAudio';

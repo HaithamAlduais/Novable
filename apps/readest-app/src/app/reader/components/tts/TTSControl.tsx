@@ -15,7 +15,7 @@ import TTSIcon from './TTSIcon';
 import TTSBar from './TTSBar';
 
 const POPUP_WIDTH = 282;
-const POPUP_HEIGHT = 160;
+const POPUP_HEIGHT = 205;
 const POPUP_PADDING = 10;
 
 interface TTSControlProps {
@@ -223,9 +223,12 @@ const TTSControl: React.FC<TTSControlProps> = ({ bookKey, gridInsets }) => {
             isSynthesizing={tts.isSynthesizing}
             timeoutOption={tts.timeoutOption}
             timeoutTimestamp={tts.timeoutTimestamp}
+            preparedAudioState={tts.preparedAudioState}
             onTogglePlay={tts.handleTogglePlay}
             onBackward={tts.handleBackward}
             onForward={tts.handleForward}
+            onPrepareSectionAudio={tts.handlePrepareSectionAudio}
+            onDeletePreparedSectionAudio={tts.handleDeletePreparedSectionAudio}
             onSetRate={tts.handleSetRate}
             onGetVoices={tts.handleGetVoices}
             onSetVoice={tts.handleSetVoice}

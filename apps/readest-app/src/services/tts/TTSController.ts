@@ -2,7 +2,15 @@ import { FoliateView } from '@/types/view';
 import { AppService } from '@/types/system';
 import { filterSSMLWithLang, parseSSMLMarks } from '@/utils/ssml';
 import { Overlayer } from 'foliate-js/overlayer.js';
-import { TTSGranularity, TTSHighlightOptions, TTSMark, TTSVoice } from './types';
+import { GeminiTTSPayload } from '@/libs/geminiTTS';
+import {
+  SpeakerVoiceProfile,
+  TTSGranularity,
+  TTSHighlightOptions,
+  TTSMark,
+  TTSPreparedAudioState,
+  TTSVoice,
+} from './types';
 import { createRejectFilter } from '@/utils/node';
 import { WebSpeechClient } from './WebSpeechClient';
 import { NativeTTSClient } from './NativeTTSClient';
@@ -11,6 +19,31 @@ import { GeminiTTSClient } from './GeminiTTSClient';
 import { TTSUtils } from './TTSUtils';
 import { TTSClient, TTSMessageEvent } from './TTSClient';
 import { isValidLang } from '@/utils/lang';
+import {
+  collectSectionTTSMarks,
+  createGeminiSectionSynthesizer,
+  createSectionAudioContext,
+  CurrentTocSection,
+  deletePreparedSectionAudio,
+  extractCurrentTocSection,
+  generateSectionAudio,
+  getPreparedSectionAudio,
+  PreparedAudioSignature,
+  PreparedSectionAudio,
+} from './preparedSectionAudio';
+
+type TTSControllerOptions = {
+  bookHash?: string;
+  getCurrentSectionHref?: () => string | undefined;
+};
+
+type SectionAudioContext = {
+  section: CurrentTocSection;
+  marks: TTSMark[];
+  speakerVoiceProfiles: SpeakerVoiceProfile[];
+  signature: PreparedAudioSignature;
+  preparedAudio: PreparedSectionAudio | null;
+};
 
 export type TTSSynthesisState = {
   active: boolean;
@@ -43,6 +76,10 @@ export class TTSController extends EventTarget {
   #currentSpeakPromise: Promise<void> | null = null;
   #availableClients: TTSClient[] = [];
   #geminiCooldownUntil = 0;
+  #bookHash?: string;
+  #getCurrentSectionHref?: () => string | undefined;
+  #sectionAudioContext: SectionAudioContext | null = null;
+  #isPreparingSectionAudio = false;
 
   #ttsSectionIndex: number = -1;
 
@@ -68,6 +105,7 @@ export class TTSController extends EventTarget {
     isAuthenticated: boolean = false,
     preprocessCallback?: (ssml: string) => Promise<string>,
     onSectionChange?: (sectionIndex: number) => Promise<void>,
+    options: TTSControllerOptions = {},
   ) {
     super();
     this.ttsGeminiClient = new GeminiTTSClient(this);
@@ -83,6 +121,8 @@ export class TTSController extends EventTarget {
     this.isAuthenticated = isAuthenticated;
     this.preprocessCallback = preprocessCallback;
     this.onSectionChange = onSectionChange;
+    this.#bookHash = options.bookHash;
+    this.#getCurrentSectionHref = options.getCurrentSectionHref;
   }
 
   async init() {
@@ -154,6 +194,86 @@ export class TTSController extends EventTarget {
     overlayer?.remove(HIGHLIGHT_KEY);
   }
 
+  #getGeminiClient() {
+    return this.ttsGeminiClient as GeminiTTSClient & {
+      setSpeakerVoiceProfiles?: (profiles: SpeakerVoiceProfile[]) => void;
+      setSectionSpeakerMarks?: (marks: TTSMark[]) => void;
+      setPreparedAudioLookup?: (
+        lookup: ((payload: GeminiTTSPayload) => Promise<string | null>) | null,
+      ) => void;
+    };
+  }
+
+  #setGeminiPreparedAudioLookup(preparedAudio: PreparedSectionAudio | null) {
+    const geminiClient = this.#getGeminiClient();
+    geminiClient.setPreparedAudioLookup?.(
+      preparedAudio ? (payload) => preparedAudio.getAudioUrlForPayload(payload) : null,
+    );
+  }
+
+  #clearSectionAudioContext() {
+    this.#sectionAudioContext?.preparedAudio?.dispose();
+    this.#sectionAudioContext = null;
+    const geminiClient = this.#getGeminiClient();
+    geminiClient.setSpeakerVoiceProfiles?.([]);
+    geminiClient.setSectionSpeakerMarks?.([]);
+    this.#setGeminiPreparedAudioLookup(null);
+  }
+
+  async #ensureSectionAudioContext(force = false): Promise<SectionAudioContext | null> {
+    if (!this.appService || !this.#bookHash) return null;
+
+    const preferredHref = this.#getCurrentSectionHref?.();
+    const section = extractCurrentTocSection(this.view, {
+      preferredHref,
+      fallbackSectionIndex: this.#ttsSectionIndex >= 0 ? this.#ttsSectionIndex : undefined,
+    });
+    if (!section) return null;
+
+    if (
+      !force &&
+      this.#sectionAudioContext?.section.sectionId === section.sectionId &&
+      this.#sectionAudioContext?.section.sectionHref === section.sectionHref
+    ) {
+      return this.#sectionAudioContext;
+    }
+
+    this.#clearSectionAudioContext();
+    const { marks } = await collectSectionTTSMarks({
+      view: this.view,
+      sectionIndex: section.sectionIndex,
+      primaryLang: this.ttsLang,
+      preprocessSSML: (ssml) => this.#preprocessSSML(ssml),
+    });
+    const selectedNarratorVoice = this.ttsGeminiClient.getVoiceId() || '';
+    const language = this.ttsTargetLang || this.ttsLang || marks[0]?.language || 'en';
+    const { speakerVoiceProfiles, signature } = createSectionAudioContext({
+      bookHash: this.#bookHash,
+      section,
+      marks,
+      language,
+      selectedNarratorVoice,
+    });
+    const geminiClient = this.#getGeminiClient();
+    geminiClient.setSpeakerVoiceProfiles?.(speakerVoiceProfiles);
+    geminiClient.setSectionSpeakerMarks?.(marks);
+    const preparedAudio = await getPreparedSectionAudio(this.appService, signature);
+    this.#setGeminiPreparedAudioLookup(preparedAudio);
+
+    this.#sectionAudioContext = {
+      section,
+      marks,
+      speakerVoiceProfiles,
+      signature,
+      preparedAudio,
+    };
+    this.dispatchPreparedAudioState({
+      status: preparedAudio ? 'ready' : 'idle',
+      sectionLabel: section.label,
+    });
+    return this.#sectionAudioContext;
+  }
+
   updateHighlightOptions(options: TTSHighlightOptions) {
     this.options.style = options.style;
     this.options.color = options.color;
@@ -177,6 +297,9 @@ export class TTSController extends EventTarget {
       return false;
     }
 
+    if (this.#ttsSectionIndex !== sectionIndex) {
+      this.#clearSectionAudioContext();
+    }
     this.#ttsSectionIndex = sectionIndex;
 
     const currentSection = this.#getPrimaryContent();
@@ -418,6 +541,13 @@ export class TTSController extends EventTarget {
           this.#nossmlCnt = 0;
         }
 
+        if (!oneTime) {
+          await this.#ensureSectionAudioContext().catch((error) => {
+            console.warn('[TTS] Prepared section audio context unavailable:', error);
+            this.#clearSectionAudioContext();
+          });
+        }
+
         const { plainText, marks } = parseSSMLMarks(ssml);
         if (!oneTime) {
           if (!plainText || marks.length === 0) {
@@ -589,6 +719,9 @@ export class TTSController extends EventTarget {
   }
 
   async setLang(lang: string) {
+    if (this.ttsLang !== lang) {
+      this.#clearSectionAudioContext();
+    }
     this.ttsLang = lang;
     this.setPrimaryLang(lang);
   }
@@ -651,6 +784,7 @@ export class TTSController extends EventTarget {
     TTSUtils.setPreferredClient(this.ttsClient.name);
     TTSUtils.setPreferredVoice(this.ttsClient.name, lang, voiceId);
     await this.ttsClient.setVoice(voiceId);
+    this.#clearSectionAudioContext();
   }
 
   getVoiceId() {
@@ -662,7 +796,98 @@ export class TTSController extends EventTarget {
   }
 
   setTargetLang(lang: string) {
+    if (this.ttsTargetLang !== lang) {
+      this.#clearSectionAudioContext();
+    }
     this.ttsTargetLang = lang;
+  }
+
+  async prepareCurrentSectionAudio() {
+    if (this.#isPreparingSectionAudio) return;
+    if (!this.appService) {
+      throw new Error('Prepared audio cache is not available in this environment');
+    }
+    if (!this.#bookHash) {
+      throw new Error('Book hash is required to prepare section audio');
+    }
+
+    await this.initViewTTS();
+    const context = await this.#ensureSectionAudioContext(true);
+    if (!context || context.marks.length === 0) {
+      throw new Error('No readable TTS text found in the current section');
+    }
+
+    this.#isPreparingSectionAudio = true;
+    this.dispatchPreparedAudioState({
+      status: 'generating',
+      sectionLabel: context.section.label,
+      generated: 0,
+      total: context.marks.length,
+    });
+
+    try {
+      context.preparedAudio?.dispose();
+      context.preparedAudio = null;
+      this.#setGeminiPreparedAudioLookup(null);
+      const synthesize = createGeminiSectionSynthesizer();
+      await generateSectionAudio({
+        appService: this.appService,
+        signature: context.signature,
+        marks: context.marks,
+        speakerVoiceProfiles: context.speakerVoiceProfiles,
+        selectedNarratorVoice: context.signature.selectedNarratorVoice,
+        rate: this.ttsRate,
+        synthesizeSegment: async (payload) => synthesize(payload),
+        onProgress: ({ generated, total }) => {
+          this.dispatchPreparedAudioState({
+            status: 'generating',
+            sectionLabel: context.section.label,
+            generated,
+            total,
+          });
+        },
+      });
+
+      const preparedAudio = await getPreparedSectionAudio(this.appService, context.signature);
+      if (!preparedAudio) {
+        throw new Error('Prepared audio was written but could not be verified');
+      }
+      context.preparedAudio = preparedAudio;
+      this.#setGeminiPreparedAudioLookup(preparedAudio);
+      this.dispatchPreparedAudioState({
+        status: 'ready',
+        sectionLabel: context.section.label,
+        generated: context.marks.length,
+        total: context.marks.length,
+      });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      this.dispatchPreparedAudioState({
+        status: 'error',
+        sectionLabel: context.section.label,
+        error: message,
+      });
+      throw error;
+    } finally {
+      this.#isPreparingSectionAudio = false;
+    }
+  }
+
+  async deletePreparedCurrentSectionAudio() {
+    if (!this.appService || !this.#bookHash) return;
+
+    await this.initViewTTS();
+    const context = await this.#ensureSectionAudioContext(true);
+    if (!context) return;
+
+    await deletePreparedSectionAudio(this.appService, context.signature);
+    context.preparedAudio?.dispose();
+    context.preparedAudio = null;
+    this.#setGeminiPreparedAudioLookup(null);
+    this.dispatchPreparedAudioState({
+      status: 'idle',
+      sectionLabel: context.section.label,
+    });
   }
 
   dispatchSpeakMark(mark?: TTSMark) {
@@ -678,6 +903,10 @@ export class TTSController extends EventTarget {
 
   dispatchSynthesisState(state: TTSSynthesisState) {
     this.dispatchEvent(new CustomEvent('tts-synthesis-state', { detail: state }));
+  }
+
+  dispatchPreparedAudioState(state: TTSPreparedAudioState) {
+    this.dispatchEvent(new CustomEvent('tts-prepared-audio-state', { detail: state }));
   }
 
   error(e: unknown) {
@@ -698,6 +927,7 @@ export class TTSController extends EventTarget {
   async shutdown() {
     await this.stop();
     this.#clearHighlighter();
+    this.#clearSectionAudioContext();
     this.#ttsSectionIndex = -1;
     this.view.tts = null;
     if (this.ttsGeminiClient.initialized) {

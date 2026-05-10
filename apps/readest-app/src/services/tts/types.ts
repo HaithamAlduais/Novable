@@ -27,4 +27,21 @@ export type TTSMark = {
   text: string;
   language: string;
   speaker?: string;
+  speakerId?: string;
+  speakerRole?: 'narrator' | 'character';
+};
+
+export type SpeakerVoiceProfile = {
+  speakerId: string;
+  displayName: string;
+  geminiVoiceName: string;
+  role: 'narrator' | 'character';
+};
+
+export type TTSPreparedAudioState = {
+  status: 'idle' | 'generating' | 'ready' | 'error';
+  sectionLabel?: string;
+  generated?: number;
+  total?: number;
+  error?: string;
 };

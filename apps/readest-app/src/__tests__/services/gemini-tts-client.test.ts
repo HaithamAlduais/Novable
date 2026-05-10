@@ -156,6 +156,20 @@ describe('GeminiTTSClient', () => {
     expect(audioInstances[0]!.play).toHaveBeenCalled();
   });
 
+  test('uses prepared audio lookup without calling Gemini synthesis again', async () => {
+    await client.init();
+    client.setPreparedAudioLookup(vi.fn(async () => 'blob:prepared-audio'));
+
+    const events = [];
+    for await (const event of client.speak('<speak>hello</speak>', new AbortController().signal)) {
+      events.push(event);
+    }
+
+    expect(events.map((event) => event.code)).toEqual(['boundary', 'end']);
+    expect(createAudioUrlPayloads).toHaveLength(0);
+    expect(audioInstances[0]!.src).toBe('');
+  });
+
   test('maps speaker metadata to a deterministic Gemini voice per segment', async () => {
     marks = [{ offset: 0, name: '0', text: 'hello', language: 'en', speaker: 'Alice' }];
     await client.init();
@@ -164,7 +178,7 @@ describe('GeminiTTSClient', () => {
       expect(event.code).toBeTruthy();
     }
 
-    expect(createAudioUrlPayloads[0]).toMatchObject({ voice: 'Puck', speaker: 'Alice' });
+    expect(createAudioUrlPayloads[0]).toMatchObject({ voice: 'Zephyr', speaker: 'Alice' });
   });
 
   test('emits a normal error event when synthesis fails during playback', async () => {

@@ -14,6 +14,7 @@ import {
   TTSHighlightOptions,
   TTSVoicesGroup,
   TTSSynthesisState,
+  TTSPreparedAudioState,
 } from '@/services/tts';
 import { TauriMediaSession } from '@/libs/mediaSession';
 import { eventDispatcher } from '@/utils/event';
@@ -45,6 +46,9 @@ export const useTTSControl = ({ bookKey, onRequestHidePanel }: UseTTSControlProp
   const [isPlaying, setIsPlaying] = useState(false);
   const [isPaused, setIsPaused] = useState(false);
   const [isSynthesizing, setIsSynthesizing] = useState(false);
+  const [preparedAudioState, setPreparedAudioState] = useState<TTSPreparedAudioState>({
+    status: 'idle',
+  });
   const [showIndicator, setShowIndicator] = useState(false);
   const [showTTSBar, setShowTTSBar] = useState(() => !!getViewSettings(bookKey)?.showTTSBar);
   const [showBackToCurrentTTSLocation, setShowBackToCurrentTTSLocation] = useState(false);
@@ -148,6 +152,11 @@ export const useTTSControl = ({ bookKey, onRequestHidePanel }: UseTTSControlProp
       setIsSynthesizing(!!detail?.active);
     };
 
+    const handlePreparedAudioState = (e: Event) => {
+      const detail = (e as CustomEvent<TTSPreparedAudioState>).detail;
+      setPreparedAudioState(detail || { status: 'idle' });
+    };
+
     const handleSpeakMark = (e: Event) => {
       const progress = getProgress(bookKey);
       const viewSettings = getViewSettings(bookKey);
@@ -246,11 +255,13 @@ export const useTTSControl = ({ bookKey, onRequestHidePanel }: UseTTSControlProp
 
     ttsController.addEventListener('tts-need-auth', handleNeedAuth);
     ttsController.addEventListener('tts-synthesis-state', handleSynthesisState);
+    ttsController.addEventListener('tts-prepared-audio-state', handlePreparedAudioState);
     ttsController.addEventListener('tts-speak-mark', handleSpeakMark);
     ttsController.addEventListener('tts-highlight-mark', handleHighlightMark);
     return () => {
       ttsController.removeEventListener('tts-need-auth', handleNeedAuth);
       ttsController.removeEventListener('tts-synthesis-state', handleSynthesisState);
+      ttsController.removeEventListener('tts-prepared-audio-state', handlePreparedAudioState);
       ttsController.removeEventListener('tts-speak-mark', handleSpeakMark);
       ttsController.removeEventListener('tts-highlight-mark', handleHighlightMark);
     };
@@ -417,6 +428,7 @@ export const useTTSControl = ({ bookKey, onRequestHidePanel }: UseTTSControlProp
         getView(bookKey)?.deselect();
         setIsPlaying(false);
         setIsSynthesizing(false);
+        setPreparedAudioState({ status: 'idle' });
         onRequestHidePanel?.();
         setShowIndicator(false);
         setShowBackToCurrentTTSLocation(false);
@@ -509,6 +521,10 @@ export const useTTSControl = ({ bookKey, onRequestHidePanel }: UseTTSControlProp
           !!user?.id,
           preprocessSSMLForTTS,
           handleSectionChange,
+          {
+            bookHash: bookData.book.hash,
+            getCurrentSectionHref: () => getProgress(bookKey)?.sectionHref,
+          },
         );
         ttsControllerRef.current = ttsController;
         setTtsController(ttsController);
@@ -601,6 +617,38 @@ export const useTTSControl = ({ bookKey, onRequestHidePanel }: UseTTSControlProp
       await ttsController.forward(byMark);
     }
   }, []);
+
+  const handlePrepareSectionAudio = useCallback(async () => {
+    const ttsController = ttsControllerRef.current;
+    if (!ttsController || preparedAudioState.status === 'generating') return;
+
+    try {
+      await ttsController.prepareCurrentSectionAudio();
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      eventDispatcher.dispatch('toast', {
+        message,
+        type: 'error',
+        timeout: 5000,
+      });
+    }
+  }, [preparedAudioState.status]);
+
+  const handleDeletePreparedSectionAudio = useCallback(async () => {
+    const ttsController = ttsControllerRef.current;
+    if (!ttsController || preparedAudioState.status === 'generating') return;
+
+    try {
+      await ttsController.deletePreparedCurrentSectionAudio();
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      eventDispatcher.dispatch('toast', {
+        message,
+        type: 'error',
+        timeout: 5000,
+      });
+    }
+  }, [preparedAudioState.status]);
 
   const handlePause = useCallback(async () => {
     const ttsController = ttsControllerRef.current;
@@ -743,12 +791,15 @@ export const useTTSControl = ({ bookKey, onRequestHidePanel }: UseTTSControlProp
     showBackToCurrentTTSLocation,
     timeoutOption,
     timeoutTimestamp,
+    preparedAudioState,
     chapterRemainingSec: ttsTime.chapterRemainingSec,
     bookRemainingSec: ttsTime.bookRemainingSec,
     finishAtTimestamp: ttsTime.finishAtTimestamp,
     handleTogglePlay,
     handleBackward,
     handleForward,
+    handlePrepareSectionAudio,
+    handleDeletePreparedSectionAudio,
     handlePause,
     handleSetRate,
     handleSetVoice,

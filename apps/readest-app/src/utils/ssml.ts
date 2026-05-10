@@ -69,6 +69,16 @@ const getAttrValue = (attr: string | undefined, names: string[]) => {
 const getSpeakerFromAttrs = (attr: string | undefined) =>
   getAttrValue(attr, ['data-speaker', 'speaker', 'data-character', 'character']);
 
+const getSpeakerIdFromAttrs = (attr: string | undefined) =>
+  getAttrValue(attr, [
+    'data-speaker-id',
+    'speaker-id',
+    'speakerId',
+    'data-character-id',
+    'character-id',
+    'characterId',
+  ]);
+
 export const parseSSMLMarks = (ssml: string, primaryLang?: string) => {
   const defaultLang = parseSSMLLang(ssml, primaryLang) || 'en';
   ssml = ssml.replace(/<speak[^>]*>/i, '').replace(/<\/speak>/i, '');
@@ -78,11 +88,13 @@ export const parseSSMLMarks = (ssml: string, primaryLang?: string) => {
 
   let activeMark: string | null = null;
   let activeSpeaker: string | undefined;
+  let activeSpeakerId: string | undefined;
   let activeSpeakerFromMark = false;
   let currentSpeaker: string | undefined;
+  let currentSpeakerId: string | undefined;
   let currentLang = defaultLang;
   const langStack: string[] = [];
-  const speakerStack: Array<string | undefined> = [];
+  const speakerStack: Array<{ speaker?: string; speakerId?: string }> = [];
 
   const tagRegex = /<(\/?)(\w+)([^>]*)>|([^<]+)/g;
 
@@ -100,6 +112,7 @@ export const parseSSMLMarks = (ssml: string, primaryLang?: string) => {
           text,
           language: inferLangFromScript(text, currentLang) || currentLang,
           speaker: activeSpeaker,
+          speakerId: activeSpeakerId,
         });
       } else {
         plainText += cleanTextContent(rawText);
@@ -112,12 +125,16 @@ export const parseSSMLMarks = (ssml: string, primaryLang?: string) => {
 
       if (tagName !== 'mark') {
         if (!isEnd && !isSelfClosing) {
-          speakerStack.push(currentSpeaker);
+          speakerStack.push({ speaker: currentSpeaker, speakerId: currentSpeakerId });
           currentSpeaker = getSpeakerFromAttrs(attr) || currentSpeaker;
+          currentSpeakerId = getSpeakerIdFromAttrs(attr) || currentSpeakerId;
         } else if (isEnd) {
-          currentSpeaker = speakerStack.pop() ?? undefined;
+          const previousSpeaker = speakerStack.pop();
+          currentSpeaker = previousSpeaker?.speaker;
+          currentSpeakerId = previousSpeaker?.speakerId;
           if (!activeSpeakerFromMark) {
             activeSpeaker = currentSpeaker;
+            activeSpeakerId = currentSpeakerId;
           }
         }
       }
@@ -126,9 +143,11 @@ export const parseSSMLMarks = (ssml: string, primaryLang?: string) => {
         const name = getAttrValue(attr, ['name']);
         if (name) {
           const markSpeaker = getSpeakerFromAttrs(attr);
+          const markSpeakerId = getSpeakerIdFromAttrs(attr);
           activeMark = name;
           activeSpeaker = markSpeaker || currentSpeaker;
-          activeSpeakerFromMark = !!markSpeaker;
+          activeSpeakerId = markSpeakerId || currentSpeakerId;
+          activeSpeakerFromMark = !!(markSpeaker || markSpeakerId);
         }
       } else if (tagName === 'lang') {
         if (!isEnd) {

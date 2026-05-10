@@ -4,13 +4,13 @@ import {
   GeminiSpeechTTS,
   GeminiTTSPayload,
   GEMINI_TTS_DEFAULT_VOICE,
-  getGeminiVoiceForSpeaker,
   isGeminiTTSVoice,
 } from '@/libs/geminiTTS';
 import { TTSClient, TTSMessageEvent } from './TTSClient';
-import { TTSGranularity, TTSMark, TTSVoice, TTSVoicesGroup } from './types';
+import { SpeakerVoiceProfile, TTSGranularity, TTSMark, TTSVoice, TTSVoicesGroup } from './types';
 import { TTSController } from './TTSController';
 import { TTSUtils } from './TTSUtils';
+import { applySpeakerAttribution, buildSpeakerVoiceMap, getVoiceForSpeaker } from './speaker';
 
 const FALLBACK_CLEANUP_TIMEOUT_MS = 250;
 const nowMs = () => (typeof performance !== 'undefined' ? performance.now() : Date.now());
@@ -25,6 +25,10 @@ export class GeminiTTSClient implements TTSClient {
   #speakingLang = '';
   #currentVoiceId = GEMINI_TTS_DEFAULT_VOICE;
   #rate = 1.0;
+  #speakerVoiceProfiles: SpeakerVoiceProfile[] = [];
+  #sectionSpeakerMarks: TTSMark[] = [];
+  #sectionSpeakerCursor = 0;
+  #preparedAudioLookup: ((payload: GeminiTTSPayload) => Promise<string | null>) | null = null;
 
   #geminiTTS: GeminiSpeechTTS | null = null;
   #audioElement: HTMLAudioElement | null = null;
@@ -60,9 +64,9 @@ export class GeminiTTSClient implements TTSClient {
     } as GeminiTTSPayload;
   };
 
-  getVoiceIdFromMark = async (mark: TTSMark) => {
-    if (mark.speaker) {
-      return getGeminiVoiceForSpeaker(mark.speaker, this.#currentVoiceId);
+  getVoiceIdFromMark = async (mark: TTSMark, profiles = this.#speakerVoiceProfiles) => {
+    if (profiles.length) {
+      return getVoiceForSpeaker(mark, profiles, this.#currentVoiceId);
     }
 
     const preferredVoiceId = TTSUtils.getPreferredVoice(this.name, mark.language);
@@ -71,6 +75,51 @@ export class GeminiTTSClient implements TTSClient {
 
     return this.#currentVoiceId || GEMINI_TTS_DEFAULT_VOICE;
   };
+
+  setSpeakerVoiceProfiles(profiles: SpeakerVoiceProfile[]) {
+    this.#speakerVoiceProfiles = profiles.map((profile) => ({ ...profile }));
+  }
+
+  setSectionSpeakerMarks(marks: TTSMark[]) {
+    this.#sectionSpeakerMarks = marks.map((mark) => ({ ...mark }));
+    this.#sectionSpeakerCursor = 0;
+  }
+
+  setPreparedAudioLookup(
+    lookup: ((payload: GeminiTTSPayload) => Promise<string | null>) | null | undefined,
+  ) {
+    this.#preparedAudioLookup = lookup || null;
+  }
+
+  #applySectionSpeakerMarks(marks: TTSMark[]) {
+    if (!this.#sectionSpeakerMarks.length) return marks;
+
+    let cursor = this.#sectionSpeakerCursor;
+    const normalize = (text: string) => text.replace(/\s+/g, ' ').trim();
+    const matchedMarks = marks.map((mark) => {
+      const text = normalize(mark.text);
+      let matchIndex = this.#sectionSpeakerMarks.findIndex(
+        (sectionMark, index) => index >= cursor && normalize(sectionMark.text) === text,
+      );
+      if (matchIndex < 0) {
+        matchIndex = this.#sectionSpeakerMarks.findIndex(
+          (sectionMark) => normalize(sectionMark.text) === text,
+        );
+      }
+      if (matchIndex < 0) return mark;
+
+      const sectionMark = this.#sectionSpeakerMarks[matchIndex]!;
+      cursor = matchIndex + 1;
+      return {
+        ...mark,
+        speaker: sectionMark.speaker,
+        speakerId: sectionMark.speakerId,
+        speakerRole: sectionMark.speakerRole,
+      };
+    });
+    this.#sectionSpeakerCursor = cursor;
+    return matchedMarks;
+  }
 
   #getErrorMessage(error: unknown) {
     return error instanceof Error ? error.message : String(error);
@@ -176,19 +225,22 @@ export class GeminiTTSClient implements TTSClient {
   }
 
   async *speak(ssml: string, signal: AbortSignal, preload = false) {
-    const { marks } = parseSSMLMarks(ssml, this.#primaryLang);
+    const { marks: parsedMarks } = parseSSMLMarks(ssml, this.#primaryLang);
+    const marks = this.#applySectionSpeakerMarks(applySpeakerAttribution(parsedMarks));
+    const voiceProfiles = this.#speakerVoiceProfiles.length
+      ? this.#speakerVoiceProfiles
+      : buildSpeakerVoiceMap(marks, this.#currentVoiceId);
 
     if (preload) {
       const maxImmediate = 2;
       for (let i = 0; i < Math.min(maxImmediate, marks.length); i++) {
         if (signal.aborted) break;
         const mark = marks[i]!;
-        const voiceId = await this.getVoiceIdFromMark(mark);
-        await this.#geminiTTS
-          ?.createAudioUrl(this.getPayload(mark.language, mark.text, voiceId, mark.speaker))
-          .catch((err) => {
-            console.warn('Error preloading Gemini TTS mark', i, err);
-          });
+        const voiceId = await this.getVoiceIdFromMark(mark, voiceProfiles);
+        const payload = this.getPayload(mark.language, mark.text, voiceId, mark.speaker);
+        await this.#geminiTTS?.createAudioUrl(payload).catch((err) => {
+          console.warn('Error preloading Gemini TTS mark', i, err);
+        });
       }
       if (marks.length > maxImmediate) {
         (async () => {
@@ -196,10 +248,9 @@ export class GeminiTTSClient implements TTSClient {
             try {
               if (signal.aborted) break;
               const mark = marks[i]!;
-              const voiceId = await this.getVoiceIdFromMark(mark);
-              await this.#geminiTTS?.createAudioUrl(
-                this.getPayload(mark.language, mark.text, voiceId, mark.speaker),
-              );
+              const voiceId = await this.getVoiceIdFromMark(mark, voiceProfiles);
+              const payload = this.getPayload(mark.language, mark.text, voiceId, mark.speaker);
+              await this.#geminiTTS?.createAudioUrl(payload);
             } catch (err) {
               console.warn('Error preloading Gemini TTS mark (bg)', i, err);
             }
@@ -222,8 +273,9 @@ export class GeminiTTSClient implements TTSClient {
       this.controller?.dispatchSpeakMark(mark);
       let abortHandler: null | (() => void) = null;
       try {
-        const voiceId = await this.getVoiceIdFromMark(mark);
+        const voiceId = await this.getVoiceIdFromMark(mark, voiceProfiles);
         this.#speakingLang = mark.language;
+        const payload = this.getPayload(mark.language, mark.text, voiceId, mark.speaker);
         const synthesisStartedAt = nowMs();
         this.#dispatchSynthesisState({
           active: true,
@@ -231,9 +283,13 @@ export class GeminiTTSClient implements TTSClient {
           markTotal: marks.length,
           textLength: mark.text.length,
         });
-        const audioUrl = await this.#geminiTTS?.createAudioUrl(
-          this.getPayload(mark.language, mark.text, voiceId, mark.speaker),
-        );
+        let audioUrl = await this.#preparedAudioLookup?.(payload).catch((error) => {
+          console.warn('[Gemini TTS] Prepared audio lookup failed:', error);
+          return null;
+        });
+        if (!audioUrl) {
+          audioUrl = await this.#geminiTTS?.createAudioUrl(payload);
+        }
         this.#dispatchSynthesisState({
           active: false,
           markIndex: markIndex + 1,
@@ -421,6 +477,10 @@ export class GeminiTTSClient implements TTSClient {
   async setVoice(voice: string) {
     if (isGeminiTTSVoice(voice)) {
       this.#currentVoiceId = voice;
+      this.#speakerVoiceProfiles = [];
+      this.#sectionSpeakerMarks = [];
+      this.#sectionSpeakerCursor = 0;
+      this.#preparedAudioLookup = null;
     }
   }
 

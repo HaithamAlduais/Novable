@@ -19,8 +19,15 @@ export interface GeminiTTSPayload {
   speaker?: string;
 }
 
-const hashPayload = (payload: GeminiTTSPayload): string => {
-  return md5(JSON.stringify(payload));
+export const getGeminiTTSPayloadHash = (payload: GeminiTTSPayload): string => {
+  return md5(
+    JSON.stringify({
+      lang: payload.lang,
+      text: payload.text,
+      voice: payload.voice,
+      speaker: payload.speaker || '',
+    }),
+  );
 };
 
 const nowMs = () => (typeof performance !== 'undefined' ? performance.now() : Date.now());
@@ -183,13 +190,14 @@ export class GeminiSpeechTTS {
     return response;
   }
 
-  async createAudioUrl(payload: GeminiTTSPayload): Promise<string> {
-    const cacheKey = hashPayload(payload);
-    if (GeminiSpeechTTS.audioUrlCache.has(cacheKey)) {
-      return GeminiSpeechTTS.audioUrlCache.get(cacheKey)!;
+  async createAudioBlob(payload: GeminiTTSPayload): Promise<{ blob: Blob; contentType: string }> {
+    const cacheKey = getGeminiTTSPayloadHash(payload);
+    const cachedBlob = GeminiSpeechTTS.audioCache.get(cacheKey);
+    if (cachedBlob) {
+      return { blob: cachedBlob, contentType: cachedBlob.type || 'audio/wav' };
     }
 
-    const createAudioUrlStartedAt = nowMs();
+    const createAudioBlobStartedAt = nowMs();
     const response = await this.create(payload);
     const contentType = response.headers.get('Content-Type') || '';
     if (!contentType.toLowerCase().startsWith('audio/')) {
@@ -203,8 +211,24 @@ export class GeminiSpeechTTS {
       throw new GeminiTTSError('Gemini TTS returned empty audio data');
     }
 
-    const objectUrl = URL.createObjectURL(blob);
     GeminiSpeechTTS.audioCache.set(cacheKey, blob);
+    console.info(
+      `[Gemini TTS] client audio blob ready in ${(nowMs() - createAudioBlobStartedAt).toFixed(
+        0,
+      )}ms (${contentType}, ${blob.size} bytes)`,
+    );
+    return { blob, contentType };
+  }
+
+  async createAudioUrl(payload: GeminiTTSPayload): Promise<string> {
+    const cacheKey = getGeminiTTSPayloadHash(payload);
+    if (GeminiSpeechTTS.audioUrlCache.has(cacheKey)) {
+      return GeminiSpeechTTS.audioUrlCache.get(cacheKey)!;
+    }
+
+    const createAudioUrlStartedAt = nowMs();
+    const { blob, contentType } = await this.createAudioBlob(payload);
+    const objectUrl = URL.createObjectURL(blob);
     GeminiSpeechTTS.audioUrlCache.set(cacheKey, objectUrl);
     console.info(
       `[Gemini TTS] client audio URL ready in ${(nowMs() - createAudioUrlStartedAt).toFixed(
