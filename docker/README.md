@@ -38,6 +38,7 @@ update `docker/.env`:
 - regenerate `ANON_KEY` and `SERVICE_ROLE_KEY` as HS256 JWTs signed with your `JWT_SECRET` (use [jwt.io](https://jwt.io/) or a similar tool):
   - `ANON_KEY` payload: `{"role": "anon"}`
   - `SERVICE_ROLE_KEY` payload: `{"role": "service_role"}`
+- set `GEMINI_API_KEY` to your server-side Gemini API key for Gemini TTS
 - set `MINIO_ROOT_PASSWORD` to a strong password
 
 ### 2. Start the Stack
@@ -113,6 +114,7 @@ docker run -p 3000:3000 \
   -e SUPABASE_URL=http://kong:8000 \
   -e SUPABASE_ANON_KEY=<anon-key> \
   -e SUPABASE_ADMIN_KEY=<service-role-key> \
+  -e GEMINI_API_KEY=<gemini-api-key> \
   -e S3_ENDPOINT=http://localhost:9000 \
   -e S3_REGION=us-east-1 \
   -e S3_BUCKET_NAME=readest-files \

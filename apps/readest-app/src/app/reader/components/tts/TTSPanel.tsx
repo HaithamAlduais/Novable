@@ -16,6 +16,7 @@ type TTSPanelProps = {
   bookKey: string;
   ttsLang: string;
   isPlaying: boolean;
+  isSynthesizing: boolean;
   timeoutOption: number;
   timeoutTimestamp: number;
   onTogglePlay: () => void;
@@ -105,6 +106,7 @@ const TTSPanel = ({
   bookKey,
   ttsLang,
   isPlaying,
+  isSynthesizing,
   timeoutOption,
   timeoutTimestamp,
   onTogglePlay,
@@ -245,10 +247,12 @@ const TTSPanel = ({
         <button
           onClick={onTogglePlay}
           className='rounded-full p-1 transition-transform duration-200 hover:scale-105'
-          title={isPlaying ? _('Pause') : _('Play')}
-          aria-label={isPlaying ? _('Pause') : _('Play')}
+          title={isSynthesizing ? _('Loading') : isPlaying ? _('Pause') : _('Play')}
+          aria-label={isSynthesizing ? _('Loading') : isPlaying ? _('Pause') : _('Play')}
         >
-          {isPlaying ? (
+          {isSynthesizing ? (
+            <span className='loading loading-spinner text-primary block h-9 w-9' />
+          ) : isPlaying ? (
             <MdPauseCircle size={iconSize48} className='fill-primary' />
           ) : (
             <MdPlayCircle size={iconSize48} className='fill-primary' />

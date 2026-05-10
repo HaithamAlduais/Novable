@@ -201,6 +201,7 @@ const TTSControl: React.FC<TTSControlProps> = ({ bookKey, gridInsets }) => {
         >
           <TTSIcon
             isPlaying={tts.isPlaying}
+            isSynthesizing={tts.isSynthesizing}
             ttsInited={tts.ttsClientsInited}
             onClick={togglePopup}
           />
@@ -219,6 +220,7 @@ const TTSControl: React.FC<TTSControlProps> = ({ bookKey, gridInsets }) => {
             bookKey={bookKey}
             ttsLang={tts.ttsLang}
             isPlaying={tts.isPlaying}
+            isSynthesizing={tts.isSynthesizing}
             timeoutOption={tts.timeoutOption}
             timeoutTimestamp={tts.timeoutTimestamp}
             onTogglePlay={tts.handleTogglePlay}
@@ -237,6 +239,7 @@ const TTSControl: React.FC<TTSControlProps> = ({ bookKey, gridInsets }) => {
         <TTSBar
           bookKey={bookKey}
           isPlaying={tts.isPlaying}
+          isSynthesizing={tts.isSynthesizing}
           onBackward={tts.handleBackward}
           onTogglePlay={tts.handleTogglePlay}
           onForward={tts.handleForward}

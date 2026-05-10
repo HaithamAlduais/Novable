@@ -8,7 +8,13 @@ import { useProofreadStore } from '@/store/proofreadStore';
 import { TransformContext } from '@/services/transformers/types';
 import { proofreadTransformer } from '@/services/transformers/proofread';
 import { useTranslation } from '@/hooks/useTranslation';
-import { TTSController, TTSMark, TTSHighlightOptions, TTSVoicesGroup } from '@/services/tts';
+import {
+  TTSController,
+  TTSMark,
+  TTSHighlightOptions,
+  TTSVoicesGroup,
+  TTSSynthesisState,
+} from '@/services/tts';
 import { TauriMediaSession } from '@/libs/mediaSession';
 import { eventDispatcher } from '@/utils/event';
 import { genSSMLRaw, parseSSMLLang } from '@/utils/ssml';
@@ -38,6 +44,7 @@ export const useTTSControl = ({ bookKey, onRequestHidePanel }: UseTTSControlProp
   const [ttsLang, setTtsLang] = useState<string>('en');
   const [isPlaying, setIsPlaying] = useState(false);
   const [isPaused, setIsPaused] = useState(false);
+  const [isSynthesizing, setIsSynthesizing] = useState(false);
   const [showIndicator, setShowIndicator] = useState(false);
   const [showTTSBar, setShowTTSBar] = useState(() => !!getViewSettings(bookKey)?.showTTSBar);
   const [showBackToCurrentTTSLocation, setShowBackToCurrentTTSLocation] = useState(false);
@@ -88,6 +95,7 @@ export const useTTSControl = ({ bookKey, onRequestHidePanel }: UseTTSControlProp
     if (ttsController.state === 'playing') {
       setIsPlaying(false);
       setIsPaused(true);
+      setIsSynthesizing(false);
       await ttsController.pause();
     } else {
       setIsPlaying(true);
@@ -133,6 +141,11 @@ export const useTTSControl = ({ bookKey, onRequestHidePanel }: UseTTSControlProp
         type: 'error',
         timeout: 5000,
       });
+    };
+
+    const handleSynthesisState = (e: Event) => {
+      const detail = (e as CustomEvent<TTSSynthesisState>).detail;
+      setIsSynthesizing(!!detail?.active);
     };
 
     const handleSpeakMark = (e: Event) => {
@@ -232,10 +245,12 @@ export const useTTSControl = ({ bookKey, onRequestHidePanel }: UseTTSControlProp
     };
 
     ttsController.addEventListener('tts-need-auth', handleNeedAuth);
+    ttsController.addEventListener('tts-synthesis-state', handleSynthesisState);
     ttsController.addEventListener('tts-speak-mark', handleSpeakMark);
     ttsController.addEventListener('tts-highlight-mark', handleHighlightMark);
     return () => {
       ttsController.removeEventListener('tts-need-auth', handleNeedAuth);
+      ttsController.removeEventListener('tts-synthesis-state', handleSynthesisState);
       ttsController.removeEventListener('tts-speak-mark', handleSpeakMark);
       ttsController.removeEventListener('tts-highlight-mark', handleHighlightMark);
     };
@@ -401,6 +416,7 @@ export const useTTSControl = ({ bookKey, onRequestHidePanel }: UseTTSControlProp
         setTtsController(null);
         getView(bookKey)?.deselect();
         setIsPlaying(false);
+        setIsSynthesizing(false);
         onRequestHidePanel?.();
         setShowIndicator(false);
         setShowBackToCurrentTTSLocation(false);
@@ -511,6 +527,7 @@ export const useTTSControl = ({ bookKey, onRequestHidePanel }: UseTTSControlProp
         if (ssml) {
           const lang = parseSSMLLang(ssml, primaryLang) || 'en';
           setIsPlaying(true);
+          setIsSynthesizing(false);
           setTtsLang(lang);
 
           ttsController.setLang(lang);
@@ -521,6 +538,7 @@ export const useTTSControl = ({ bookKey, onRequestHidePanel }: UseTTSControlProp
         setTtsClientsInitialized(true);
         setTTSEnabled(bookKey, true);
       } catch (error) {
+        setIsSynthesizing(false);
         eventDispatcher.dispatch('toast', {
           message: _('TTS not supported for this document'),
           type: 'error',
@@ -716,6 +734,7 @@ export const useTTSControl = ({ bookKey, onRequestHidePanel }: UseTTSControlProp
   return {
     isPlaying,
     isPaused,
+    isSynthesizing,
     ttsLang,
     ttsClientsInited,
     isTTSActive: ttsController !== null,

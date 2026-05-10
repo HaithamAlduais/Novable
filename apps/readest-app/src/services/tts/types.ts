@@ -26,4 +26,5 @@ export type TTSMark = {
   name: string;
   text: string;
   language: string;
+  speaker?: string;
 };

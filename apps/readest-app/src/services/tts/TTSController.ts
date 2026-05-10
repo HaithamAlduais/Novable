@@ -7,9 +7,18 @@ import { createRejectFilter } from '@/utils/node';
 import { WebSpeechClient } from './WebSpeechClient';
 import { NativeTTSClient } from './NativeTTSClient';
 import { EdgeTTSClient } from './EdgeTTSClient';
+import { GeminiTTSClient } from './GeminiTTSClient';
 import { TTSUtils } from './TTSUtils';
-import { TTSClient } from './TTSClient';
+import { TTSClient, TTSMessageEvent } from './TTSClient';
 import { isValidLang } from '@/utils/lang';
+
+export type TTSSynthesisState = {
+  active: boolean;
+  engine: string;
+  markIndex?: number;
+  markTotal?: number;
+  textLength?: number;
+};
 
 type TTSState =
   | 'stopped'
@@ -32,6 +41,8 @@ export class TTSController extends EventTarget {
   #nossmlCnt: number = 0;
   #currentSpeakAbortController: AbortController | null = null;
   #currentSpeakPromise: Promise<void> | null = null;
+  #availableClients: TTSClient[] = [];
+  #geminiCooldownUntil = 0;
 
   #ttsSectionIndex: number = -1;
 
@@ -39,9 +50,11 @@ export class TTSController extends EventTarget {
   ttsLang: string = '';
   ttsRate: number = 1.0;
   ttsClient: TTSClient;
+  ttsGeminiClient: TTSClient;
   ttsWebClient: TTSClient;
   ttsEdgeClient: TTSClient;
   ttsNativeClient: TTSClient | null = null;
+  ttsGeminiVoices: TTSVoice[] = [];
   ttsWebVoices: TTSVoice[] = [];
   ttsEdgeVoices: TTSVoice[] = [];
   ttsNativeVoices: TTSVoice[] = [];
@@ -57,6 +70,7 @@ export class TTSController extends EventTarget {
     onSectionChange?: (sectionIndex: number) => Promise<void>,
   ) {
     super();
+    this.ttsGeminiClient = new GeminiTTSClient(this);
     this.ttsWebClient = new WebSpeechClient(this);
     this.ttsEdgeClient = new EdgeTTSClient(this, appService);
     // TODO: implement native TTS client for iOS and PC
@@ -73,6 +87,9 @@ export class TTSController extends EventTarget {
 
   async init() {
     const availableClients = [];
+    if (await this.ttsGeminiClient.init()) {
+      availableClients.push(this.ttsGeminiClient);
+    }
     if (await this.ttsEdgeClient.init()) {
       availableClients.push(this.ttsEdgeClient);
     }
@@ -83,6 +100,7 @@ export class TTSController extends EventTarget {
     if (await this.ttsWebClient.init()) {
       availableClients.push(this.ttsWebClient);
     }
+    this.#availableClients = availableClients;
     this.ttsClient = availableClients[0] || this.ttsWebClient;
     const preferredClientName = TTSUtils.getPreferredClient();
     if (preferredClientName) {
@@ -94,6 +112,7 @@ export class TTSController extends EventTarget {
       }
     }
     this.ttsWebVoices = await this.ttsWebClient.getAllVoices();
+    this.ttsGeminiVoices = await this.ttsGeminiClient.getAllVoices();
     this.ttsEdgeVoices = await this.ttsEdgeClient.getAllVoices();
   }
 
@@ -254,6 +273,7 @@ export class TTSController extends EventTarget {
 
   async preloadSSML(ssml: string | undefined, signal: AbortSignal) {
     if (!ssml) return;
+    if (this.ttsClient === this.ttsGeminiClient) return;
     const iter = await this.ttsClient.speak(ssml, signal, true);
     for await (const _ of iter);
   }
@@ -284,6 +304,64 @@ export class TTSController extends EventTarget {
       ssmls.push(ssml);
     }
     await Promise.all(ssmls.map((ssml) => this.preloadSSML(ssml, new AbortController().signal)));
+  }
+
+  #getFallbackClient(client: TTSClient) {
+    const index = this.#availableClients.indexOf(client);
+    if (index === -1) return null;
+    return this.#availableClients[index + 1] || null;
+  }
+
+  async #prepareClientForSpeech(client: TTSClient) {
+    client.setPrimaryLang(this.ttsLang);
+    await client.setRate(this.ttsRate);
+  }
+
+  #isGeminiCooldownActive() {
+    return Date.now() < this.#geminiCooldownUntil;
+  }
+
+  #parseRetryAfterMs(message: string) {
+    const retryMatch = message.match(/retry\s+(?:in|after)\s+([\d.]+)\s*s/i);
+    if (!retryMatch?.[1]) return 60_000;
+
+    const seconds = Number.parseFloat(retryMatch[1]);
+    return Number.isFinite(seconds) && seconds >= 0 ? Math.ceil(seconds * 1000) : 60_000;
+  }
+
+  #isGeminiRateLimitError(message: string) {
+    return /quota/i.test(message) || /rate[\s_-]*limit/i.test(message) || /\b429\b/.test(message);
+  }
+
+  #applyGeminiCooldown(client: TTSClient, message: string) {
+    if (client !== this.ttsGeminiClient || !this.#isGeminiRateLimitError(message)) return;
+    this.#geminiCooldownUntil = Date.now() + this.#parseRetryAfterMs(message);
+  }
+
+  #getClientForSpeech(client: TTSClient) {
+    if (client !== this.ttsGeminiClient || !this.#isGeminiCooldownActive()) {
+      return client;
+    }
+
+    const fallbackClient = this.#getFallbackClient(client);
+    if (!fallbackClient) return client;
+
+    const retryInSeconds = Math.ceil((this.#geminiCooldownUntil - Date.now()) / 1000);
+    console.warn(
+      `[TTS] Skipping Gemini TTS during cooldown (${retryInSeconds}s), using ${fallbackClient.name}`,
+    );
+    return fallbackClient;
+  }
+
+  async #cleanupClientForFallback(client: TTSClient) {
+    if (client === this.ttsGeminiClient && client.cleanupForFallback) {
+      await client.cleanupForFallback().catch((error) => {
+        console.warn('[TTS] Gemini fallback cleanup failed:', error);
+      });
+      return;
+    }
+
+    await client.stop().catch(() => {});
   }
 
   async #preprocessSSML(ssml?: string) {
@@ -350,14 +428,40 @@ export class TTSController extends EventTarget {
           }
           await this.preloadSSML(ssml, signal);
         }
-        const iter = await this.ttsClient.speak(ssml, signal);
-        let lastCode;
-        for await (const { code } of iter) {
-          if (signal.aborted) {
-            resolve();
-            return;
+
+        let activeClient: TTSClient | null = this.#getClientForSpeech(this.ttsClient);
+        let lastCode: TTSMessageEvent['code'] | undefined;
+        while (activeClient) {
+          this.ttsClient = activeClient;
+          await this.#prepareClientForSpeech(activeClient);
+
+          const iter = await activeClient.speak(ssml, signal);
+          let errorMessage = '';
+          for await (const { code, message } of iter) {
+            if (signal.aborted) {
+              resolve();
+              return;
+            }
+            lastCode = code;
+            if (code === 'error') {
+              errorMessage = message || `${activeClient.name} failed`;
+              break;
+            }
           }
-          lastCode = code;
+
+          if (!errorMessage) break;
+
+          this.#applyGeminiCooldown(activeClient, errorMessage);
+          const fallbackClient = this.#getFallbackClient(activeClient);
+          if (!fallbackClient) {
+            throw new Error(errorMessage);
+          }
+
+          console.warn(
+            `[TTS] ${activeClient.name} failed, falling back to ${fallbackClient.name}: ${errorMessage}`,
+          );
+          await this.#cleanupClientForFallback(activeClient);
+          activeClient = fallbackClient;
         }
 
         if (lastCode === 'end' && this.state === 'playing' && !oneTime) {
@@ -392,7 +496,9 @@ export class TTSController extends EventTarget {
       })
       .catch((e) => this.error(e));
     if (!oneTime) {
-      this.preloadNextSSML();
+      if (this.ttsClient !== this.ttsGeminiClient) {
+        this.preloadNextSSML();
+      }
       this.dispatchSpeakMark();
     }
   }
@@ -488,6 +594,7 @@ export class TTSController extends EventTarget {
   }
 
   async setPrimaryLang(lang: string) {
+    if (this.ttsGeminiClient.initialized) this.ttsGeminiClient.setPrimaryLang(lang);
     if (this.ttsEdgeClient.initialized) this.ttsEdgeClient.setPrimaryLang(lang);
     if (this.ttsWebClient.initialized) this.ttsWebClient.setPrimaryLang(lang);
     if (this.ttsNativeClient?.initialized) this.ttsNativeClient?.setPrimaryLang(lang);
@@ -500,23 +607,35 @@ export class TTSController extends EventTarget {
   }
 
   async getVoices(lang: string) {
+    const ttsGeminiVoices = await this.ttsGeminiClient.getVoices(lang);
     const ttsWebVoices = await this.ttsWebClient.getVoices(lang);
     const ttsEdgeVoices = await this.ttsEdgeClient.getVoices(lang);
     const ttsNativeVoices = (await this.ttsNativeClient?.getVoices(lang)) ?? [];
 
-    const voicesGroups = [...ttsNativeVoices, ...ttsEdgeVoices, ...ttsWebVoices];
+    const voicesGroups = [
+      ...ttsGeminiVoices,
+      ...ttsNativeVoices,
+      ...ttsEdgeVoices,
+      ...ttsWebVoices,
+    ];
     return voicesGroups;
   }
 
   async setVoice(voiceId: string, lang: string) {
     this.state = 'setvoice-paused';
+    const useGeminiTTS = !!this.ttsGeminiVoices.find(
+      (voice) => (voiceId === '' || voice.id === voiceId) && !voice.disabled,
+    );
     const useEdgeTTS = !!this.ttsEdgeVoices.find(
       (voice) => (voiceId === '' || voice.id === voiceId) && !voice.disabled,
     );
     const useNativeTTS = !!this.ttsNativeVoices.find(
       (voice) => (voiceId === '' || voice.id === voiceId) && !voice.disabled,
     );
-    if (useEdgeTTS) {
+    if (useGeminiTTS) {
+      this.ttsClient = this.ttsGeminiClient;
+      await this.ttsClient.setRate(this.ttsRate);
+    } else if (useEdgeTTS) {
       this.ttsClient = this.ttsEdgeClient;
       await this.ttsClient.setRate(this.ttsRate);
     } else if (useNativeTTS) {
@@ -557,6 +676,10 @@ export class TTSController extends EventTarget {
     }
   }
 
+  dispatchSynthesisState(state: TTSSynthesisState) {
+    this.dispatchEvent(new CustomEvent('tts-synthesis-state', { detail: state }));
+  }
+
   error(e: unknown) {
     // AbortError is expected during normal stop/restart cycles (rate change,
     // forward/backward, voice change) — on iOS especially, the in-flight
@@ -577,6 +700,9 @@ export class TTSController extends EventTarget {
     this.#clearHighlighter();
     this.#ttsSectionIndex = -1;
     this.view.tts = null;
+    if (this.ttsGeminiClient.initialized) {
+      await this.ttsGeminiClient.shutdown();
+    }
     if (this.ttsWebClient.initialized) {
       await this.ttsWebClient.shutdown();
     }

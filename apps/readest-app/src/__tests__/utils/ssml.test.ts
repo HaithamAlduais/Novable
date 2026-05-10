@@ -195,5 +195,23 @@ describe('parseSSMLMarks', () => {
       expect(plainText).toContain('Important');
       expect(plainText).toContain('text');
     });
+
+    it('should parse speaker metadata from mark attributes', () => {
+      const ssml = ssmlWithLang('en', '<mark name="0" speaker="Alice"/>Hello');
+      const { marks } = parseSSMLMarks(ssml);
+
+      expect(marks[0]).toMatchObject({ name: '0', text: 'Hello', speaker: 'Alice' });
+    });
+
+    it('should parse speaker metadata from wrapping segment attributes', () => {
+      const ssml = ssmlWithLang(
+        'en',
+        '<span data-character="Bob"><mark name="0"/>Hello</span><mark name="1"/>World',
+      );
+      const { marks } = parseSSMLMarks(ssml);
+
+      expect(marks[0]).toMatchObject({ name: '0', text: 'Hello', speaker: 'Bob' });
+      expect(marks[1]).toMatchObject({ name: '1', text: 'World', speaker: undefined });
+    });
   });
 });

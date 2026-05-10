@@ -120,6 +120,7 @@ describe('fetchWithAuth', () => {
     mockFetch.mockReset();
     vi.mocked(getAccessToken).mockReset();
     vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
   });
 
   afterEach(() => {
@@ -179,6 +180,24 @@ describe('fetchWithAuth', () => {
 
     await expect(fetchWithAuth('https://api.example.com', { method: 'GET' })).rejects.toThrow(
       'Access denied',
+    );
+  });
+
+  it('throws nested API error messages when response error is an object', async () => {
+    vi.mocked(getAccessToken).mockResolvedValueOnce('token');
+    mockFetch.mockResolvedValueOnce({
+      ok: false,
+      statusText: 'Bad Gateway',
+      json: async () => ({
+        error: {
+          message: 'Gemini TTS API error: invalid API key',
+          type: 'upstream_error',
+        },
+      }),
+    });
+
+    await expect(fetchWithAuth('https://api.example.com', { method: 'GET' })).rejects.toThrow(
+      'Gemini TTS API error: invalid API key',
     );
   });
 

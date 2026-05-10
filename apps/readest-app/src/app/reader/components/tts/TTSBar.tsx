@@ -16,6 +16,7 @@ import { useTranslation } from '@/hooks/useTranslation';
 type TTSBarProps = {
   bookKey: string;
   isPlaying: boolean;
+  isSynthesizing: boolean;
   onTogglePlay: () => void;
   onBackward: (byMark: boolean) => void;
   onForward: (byMark: boolean) => void;
@@ -25,6 +26,7 @@ type TTSBarProps = {
 const TTSBar = ({
   bookKey,
   isPlaying,
+  isSynthesizing,
   onTogglePlay,
   onBackward,
   onForward,
@@ -70,10 +72,16 @@ const TTSBar = ({
         <button
           onClick={onTogglePlay}
           className='rounded-full p-1 transition-transform duration-200 hover:scale-105'
-          title={isPlaying ? _('Pause') : _('Play')}
-          aria-label={isPlaying ? _('Pause') : _('Play')}
+          title={isSynthesizing ? _('Loading') : isPlaying ? _('Pause') : _('Play')}
+          aria-label={isSynthesizing ? _('Loading') : isPlaying ? _('Pause') : _('Play')}
         >
-          {isPlaying ? <MdOutlinePause size={iconSize48} /> : <MdPlayArrow size={iconSize48} />}
+          {isSynthesizing ? (
+            <span className='loading loading-spinner block h-9 w-9' />
+          ) : isPlaying ? (
+            <MdOutlinePause size={iconSize48} />
+          ) : (
+            <MdPlayArrow size={iconSize48} />
+          )}
         </button>
         <button
           onClick={onForward.bind(null, true)}

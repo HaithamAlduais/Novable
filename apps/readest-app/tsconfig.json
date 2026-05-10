@@ -1,5 +1,5 @@
 {
-  "extends": "@sindresorhus/tsconfig",
+  "extends": "../../node_modules/@sindresorhus/tsconfig/tsconfig.json",
   "compilerOptions": {
     "target": "ES2022",
     "lib": ["dom", "dom.iterable", "webworker", "esnext"],
