@@ -14,6 +14,7 @@ export interface TTSClient {
   init(): Promise<boolean>;
   shutdown(): Promise<void>;
   speak(ssml: string, signal: AbortSignal, preload?: boolean): AsyncIterable<TTSMessageEvent>;
+  cleanupForFallback?(timeoutMs?: number): Promise<void>;
   pause(): Promise<boolean>;
   resume(): Promise<boolean>;
   stop(): Promise<void>;

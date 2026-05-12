@@ -57,6 +57,28 @@ const isValidMark = (mark: string) => {
   return true;
 };
 
+const getAttrValue = (attr: string | undefined, names: string[]) => {
+  if (!attr) return undefined;
+  for (const name of names) {
+    const match = attr.match(new RegExp(`\\b${name}\\s*=\\s*["']([^"']+)["']`, 'i'));
+    if (match?.[1]) return match[1];
+  }
+  return undefined;
+};
+
+const getSpeakerFromAttrs = (attr: string | undefined) =>
+  getAttrValue(attr, ['data-speaker', 'speaker', 'data-character', 'character']);
+
+const getSpeakerIdFromAttrs = (attr: string | undefined) =>
+  getAttrValue(attr, [
+    'data-speaker-id',
+    'speaker-id',
+    'speakerId',
+    'data-character-id',
+    'character-id',
+    'characterId',
+  ]);
+
 export const parseSSMLMarks = (ssml: string, primaryLang?: string) => {
   const defaultLang = parseSSMLLang(ssml, primaryLang) || 'en';
   ssml = ssml.replace(/<speak[^>]*>/i, '').replace(/<\/speak>/i, '');
@@ -65,8 +87,14 @@ export const parseSSMLMarks = (ssml: string, primaryLang?: string) => {
   const marks: TTSMark[] = [];
 
   let activeMark: string | null = null;
+  let activeSpeaker: string | undefined;
+  let activeSpeakerId: string | undefined;
+  let activeSpeakerFromMark = false;
+  let currentSpeaker: string | undefined;
+  let currentSpeakerId: string | undefined;
   let currentLang = defaultLang;
   const langStack: string[] = [];
+  const speakerStack: Array<{ speaker?: string; speakerId?: string }> = [];
 
   const tagRegex = /<(\/?)(\w+)([^>]*)>|([^<]+)/g;
 
@@ -83,26 +111,50 @@ export const parseSSMLMarks = (ssml: string, primaryLang?: string) => {
           name: activeMark,
           text,
           language: inferLangFromScript(text, currentLang) || currentLang,
+          speaker: activeSpeaker,
+          speakerId: activeSpeakerId,
         });
       } else {
         plainText += cleanTextContent(rawText);
       }
     } else {
       const isEnd = match[1] === '/';
-      const tagName = match[2];
+      const tagName = match[2]?.toLowerCase();
       const attr = match[3];
+      const isSelfClosing = attr?.trim().endsWith('/') ?? false;
+
+      if (tagName !== 'mark') {
+        if (!isEnd && !isSelfClosing) {
+          speakerStack.push({ speaker: currentSpeaker, speakerId: currentSpeakerId });
+          currentSpeaker = getSpeakerFromAttrs(attr) || currentSpeaker;
+          currentSpeakerId = getSpeakerIdFromAttrs(attr) || currentSpeakerId;
+        } else if (isEnd) {
+          const previousSpeaker = speakerStack.pop();
+          currentSpeaker = previousSpeaker?.speaker;
+          currentSpeakerId = previousSpeaker?.speakerId;
+          if (!activeSpeakerFromMark) {
+            activeSpeaker = currentSpeaker;
+            activeSpeakerId = currentSpeakerId;
+          }
+        }
+      }
 
       if (tagName === 'mark' && !isEnd) {
-        const nameMatch = attr?.match(/name="([^"]+)"/);
-        if (nameMatch) {
-          activeMark = nameMatch[1]!;
+        const name = getAttrValue(attr, ['name']);
+        if (name) {
+          const markSpeaker = getSpeakerFromAttrs(attr);
+          const markSpeakerId = getSpeakerIdFromAttrs(attr);
+          activeMark = name;
+          activeSpeaker = markSpeaker || currentSpeaker;
+          activeSpeakerId = markSpeakerId || currentSpeakerId;
+          activeSpeakerFromMark = !!(markSpeaker || markSpeakerId);
         }
       } else if (tagName === 'lang') {
         if (!isEnd) {
           langStack.push(currentLang);
-          const langMatch = attr?.match(/xml:lang="([^"]+)"/);
-          if (langMatch) {
-            currentLang = langMatch[1]!;
+          const lang = getAttrValue(attr, ['xml:lang']);
+          if (lang) {
+            currentLang = lang;
           }
         } else {
           currentLang = langStack.pop() ?? defaultLang;

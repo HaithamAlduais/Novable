@@ -3,11 +3,12 @@ import React from 'react';
 
 type TTSIconProps = {
   isPlaying: boolean;
+  isSynthesizing: boolean;
   ttsInited: boolean;
   onClick: () => void;
 };
 
-const TTSIcon: React.FC<TTSIconProps> = ({ isPlaying, ttsInited, onClick }) => {
+const TTSIcon: React.FC<TTSIconProps> = ({ isPlaying, isSynthesizing, ttsInited, onClick }) => {
   const bars = [1, 2, 3, 4];
 
   return (
@@ -26,7 +27,10 @@ const TTSIcon: React.FC<TTSIconProps> = ({ isPlaying, ttsInited, onClick }) => {
         <div
           className='absolute -inset-full rounded-full bg-gradient-to-r from-blue-500 via-emerald-500 to-violet-500'
           style={{
-            animation: isPlaying && ttsInited ? 'moveGradient 2s alternate infinite' : 'none',
+            animation:
+              (isPlaying || isSynthesizing) && ttsInited
+                ? 'moveGradient 2s alternate infinite'
+                : 'none',
           }}
         />
       </div>
@@ -42,22 +46,26 @@ const TTSIcon: React.FC<TTSIconProps> = ({ isPlaying, ttsInited, onClick }) => {
             50% { transform: scaleY(0.6); }
           }
         `}</style>
-        <div className='flex items-end space-x-1'>
-          {bars.map((bar) => (
-            <div
-              key={bar}
-              className='w-1 rounded-t bg-white'
-              style={{
-                height: '16px',
-                animationName: isPlaying ? 'bounce' : 'none',
-                animationDuration: isPlaying ? `${1 + bar * 0.1}s` : '0s',
-                animationTimingFunction: 'ease-in-out',
-                animationIterationCount: 'infinite',
-                animationDelay: `${bar * 0.1}s`,
-              }}
-            />
-          ))}
-        </div>
+        {isSynthesizing ? (
+          <span className='loading loading-spinner h-5 w-5 text-white' />
+        ) : (
+          <div className='flex items-end space-x-1'>
+            {bars.map((bar) => (
+              <div
+                key={bar}
+                className='w-1 rounded-t bg-white'
+                style={{
+                  height: '16px',
+                  animationName: isPlaying ? 'bounce' : 'none',
+                  animationDuration: isPlaying ? `${1 + bar * 0.1}s` : '0s',
+                  animationTimingFunction: 'ease-in-out',
+                  animationIterationCount: 'infinite',
+                  animationDelay: `${bar * 0.1}s`,
+                }}
+              />
+            ))}
+          </div>
+        )}
       </div>
     </button>
   );

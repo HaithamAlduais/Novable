@@ -20,6 +20,12 @@ vi.mock('@/services/tts/EdgeTTSClient', () => ({
   }),
 }));
 
+vi.mock('@/services/tts/GeminiTTSClient', () => ({
+  GeminiTTSClient: vi.fn().mockImplementation(function (this: Record<string, unknown>) {
+    Object.assign(this, createMockTTSClient('gemini'));
+  }),
+}));
+
 vi.mock('@/services/tts/NativeTTSClient', () => ({
   NativeTTSClient: vi.fn().mockImplementation(function (this: Record<string, unknown>) {
     Object.assign(this, createMockTTSClient('native'));
@@ -87,6 +93,7 @@ function createMockTTSClient(name: string): TTSClient {
     speak: vi.fn().mockImplementation(async function* (): AsyncGenerator<TTSMessageEvent> {
       yield { code: 'end' };
     }),
+    cleanupForFallback: vi.fn().mockResolvedValue(undefined),
     pause: vi.fn().mockResolvedValue(true),
     resume: vi.fn().mockResolvedValue(true),
     stop: vi.fn().mockResolvedValue(undefined),
@@ -232,22 +239,23 @@ describe('TTSController', () => {
   });
 
   describe('init', () => {
-    test('initialises edge and web clients', async () => {
+    test('initialises gemini, edge, and web clients', async () => {
       await controller.init();
 
+      expect(controller.ttsGeminiClient.init).toHaveBeenCalled();
       expect(controller.ttsEdgeClient.init).toHaveBeenCalled();
       expect(controller.ttsWebClient.init).toHaveBeenCalled();
     });
 
-    test('sets ttsClient to first available client (edge)', async () => {
+    test('sets ttsClient to first available client (gemini)', async () => {
       await controller.init();
-      // edge inits first and succeeds, so it becomes the active client
-      expect(controller.ttsClient.name).toBe('edge');
+      expect(controller.ttsClient.name).toBe('gemini');
     });
 
-    test('fetches voices from web and edge clients', async () => {
+    test('fetches voices from gemini, web and edge clients', async () => {
       await controller.init();
 
+      expect(controller.ttsGeminiClient.getAllVoices).toHaveBeenCalled();
       expect(controller.ttsWebClient.getAllVoices).toHaveBeenCalled();
       expect(controller.ttsEdgeClient.getAllVoices).toHaveBeenCalled();
     });
@@ -261,8 +269,7 @@ describe('TTSController', () => {
     test('falls back to web client when preferred client not found', async () => {
       vi.mocked(TTSUtils.getPreferredClient).mockReturnValue('nonexistent');
       await controller.init();
-      // first available is edge
-      expect(controller.ttsClient.name).toBe('edge');
+      expect(controller.ttsClient.name).toBe('gemini');
     });
 
     test('also initializes native client on Android', async () => {
@@ -288,6 +295,16 @@ describe('TTSController', () => {
   });
 
   describe('setVoice', () => {
+    test('switches to gemini client when voice found in gemini voices', async () => {
+      controller.ttsGeminiVoices = [{ id: 'Kore', name: 'Kore', lang: 'en-US' }];
+      await controller.setVoice('Kore', 'en');
+
+      expect(controller.ttsClient.name).toBe('gemini');
+      expect(controller.state).toBe('setvoice-paused');
+      expect(TTSUtils.setPreferredClient).toHaveBeenCalledWith('gemini');
+      expect(TTSUtils.setPreferredVoice).toHaveBeenCalledWith('gemini', 'en', 'Kore');
+    });
+
     test('switches to edge client when voice found in edge voices', async () => {
       controller.ttsEdgeVoices = [{ id: 'edge-voice-1', name: 'Edge Voice', lang: 'en-US' }];
       await controller.setVoice('edge-voice-1', 'en');
@@ -335,9 +352,9 @@ describe('TTSController', () => {
     });
 
     test('uses empty voiceId to match any non-disabled voice', async () => {
-      controller.ttsEdgeVoices = [{ id: 'edge-v', name: 'Edge', lang: 'en-US' }];
+      controller.ttsGeminiVoices = [{ id: 'Kore', name: 'Kore', lang: 'en-US' }];
       await controller.setVoice('', 'en');
-      expect(controller.ttsClient.name).toBe('edge');
+      expect(controller.ttsClient.name).toBe('gemini');
     });
 
     test('sets rate on newly selected client', async () => {
@@ -413,21 +430,25 @@ describe('TTSController', () => {
   describe('setPrimaryLang', () => {
     test('calls setPrimaryLang on initialized clients', async () => {
       // Mark clients as initialized
+      controller.ttsGeminiClient.initialized = true;
       controller.ttsEdgeClient.initialized = true;
       controller.ttsWebClient.initialized = true;
 
       await controller.setPrimaryLang('fr');
 
+      expect(controller.ttsGeminiClient.setPrimaryLang).toHaveBeenCalledWith('fr');
       expect(controller.ttsEdgeClient.setPrimaryLang).toHaveBeenCalledWith('fr');
       expect(controller.ttsWebClient.setPrimaryLang).toHaveBeenCalledWith('fr');
     });
 
     test('skips uninitialised clients', async () => {
+      controller.ttsGeminiClient.initialized = false;
       controller.ttsEdgeClient.initialized = false;
       controller.ttsWebClient.initialized = false;
 
       await controller.setPrimaryLang('de');
 
+      expect(controller.ttsGeminiClient.setPrimaryLang).not.toHaveBeenCalled();
       expect(controller.ttsEdgeClient.setPrimaryLang).not.toHaveBeenCalled();
       expect(controller.ttsWebClient.setPrimaryLang).not.toHaveBeenCalled();
     });
@@ -556,6 +577,7 @@ describe('TTSController', () => {
   describe('shutdown', () => {
     test('stops playback and clears tts', async () => {
       const stopSpy = vi.spyOn(controller, 'stop').mockResolvedValue();
+      controller.ttsGeminiClient.initialized = true;
       controller.ttsWebClient.initialized = true;
       controller.ttsEdgeClient.initialized = true;
 
@@ -563,6 +585,7 @@ describe('TTSController', () => {
 
       expect(stopSpy).toHaveBeenCalled();
       expect(mockView.tts).toBeNull();
+      expect(controller.ttsGeminiClient.shutdown).toHaveBeenCalled();
       expect(controller.ttsWebClient.shutdown).toHaveBeenCalled();
       expect(controller.ttsEdgeClient.shutdown).toHaveBeenCalled();
     });
@@ -581,11 +604,13 @@ describe('TTSController', () => {
 
     test('skips shutdown of uninitialized clients', async () => {
       vi.spyOn(controller, 'stop').mockResolvedValue();
+      controller.ttsGeminiClient.initialized = false;
       controller.ttsWebClient.initialized = false;
       controller.ttsEdgeClient.initialized = false;
 
       await controller.shutdown();
 
+      expect(controller.ttsGeminiClient.shutdown).not.toHaveBeenCalled();
       expect(controller.ttsWebClient.shutdown).not.toHaveBeenCalled();
       expect(controller.ttsEdgeClient.shutdown).not.toHaveBeenCalled();
     });
@@ -679,6 +704,15 @@ describe('TTSController', () => {
       expect(controller.ttsClient.speak).not.toHaveBeenCalled();
     });
 
+    test('skips preload for Gemini to avoid extra quota usage', async () => {
+      await controller.init();
+
+      await controller.preloadSSML('<speak>hi</speak>', new AbortController().signal);
+
+      expect(controller.ttsClient.name).toBe('gemini');
+      expect(controller.ttsGeminiClient.speak).not.toHaveBeenCalled();
+    });
+
     test('calls speak with preload flag', async () => {
       await controller.preloadSSML('<speak>hi</speak>', new AbortController().signal);
       expect(controller.ttsClient.speak).toHaveBeenCalledWith(
@@ -686,6 +720,43 @@ describe('TTSController', () => {
         expect.anything(),
         true,
       );
+    });
+  });
+
+  describe('speech fallback', () => {
+    test('falls back from Gemini to Edge and skips Gemini during cooldown', async () => {
+      await controller.init();
+      const callOrder: string[] = [];
+      vi.mocked(controller.ttsGeminiClient.speak).mockImplementationOnce(async function* () {
+        yield { code: 'error', message: 'quota exceeded. Please retry in 30s.' };
+      });
+      vi.mocked(controller.ttsGeminiClient.cleanupForFallback!).mockImplementationOnce(async () => {
+        callOrder.push('gemini-cleanup');
+      });
+      vi.mocked(controller.ttsEdgeClient.speak).mockImplementationOnce(async function* () {
+        callOrder.push('edge-speak');
+        yield { code: 'end' };
+      });
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+      await controller.speak('<speak>hi</speak>', true);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+
+      expect(controller.ttsEdgeClient.speak).toHaveBeenCalled();
+      expect(controller.ttsClient.name).toBe('edge');
+      expect(controller.ttsGeminiClient.cleanupForFallback).toHaveBeenCalled();
+      expect(callOrder).toEqual(['gemini-cleanup', 'edge-speak']);
+
+      vi.mocked(controller.ttsEdgeClient.speak).mockImplementationOnce(async function* () {
+        yield { code: 'end' };
+      });
+      controller.ttsClient = controller.ttsGeminiClient;
+
+      await controller.speak('<speak>again</speak>', true);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+
+      expect(controller.ttsGeminiClient.speak).toHaveBeenCalledTimes(1);
+      expect(controller.ttsEdgeClient.speak).toHaveBeenCalledTimes(2);
     });
   });
 

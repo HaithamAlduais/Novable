@@ -4,7 +4,7 @@ import { MdPlayCircle, MdPauseCircle, MdFastRewind, MdFastForward, MdAlarm } fro
 import { TbChevronCompactDown, TbChevronCompactUp } from 'react-icons/tb';
 import { RiVoiceAiFill } from 'react-icons/ri';
 import { MdCheck } from 'react-icons/md';
-import { TTSVoicesGroup } from '@/services/tts';
+import { TTSPreparedAudioState, TTSVoicesGroup } from '@/services/tts';
 import { useEnv } from '@/context/EnvContext';
 import { useReaderStore } from '@/store/readerStore';
 import { TranslationFunc, useTranslation } from '@/hooks/useTranslation';
@@ -16,11 +16,15 @@ type TTSPanelProps = {
   bookKey: string;
   ttsLang: string;
   isPlaying: boolean;
+  isSynthesizing: boolean;
   timeoutOption: number;
   timeoutTimestamp: number;
+  preparedAudioState: TTSPreparedAudioState;
   onTogglePlay: () => void;
   onBackward: () => void;
   onForward: () => void;
+  onPrepareSectionAudio: () => void;
+  onDeletePreparedSectionAudio: () => void;
   onSetRate: (rate: number) => void;
   onGetVoices: (lang: string) => Promise<TTSVoicesGroup[]>;
   onSetVoice: (voice: string, lang: string) => void;
@@ -105,11 +109,15 @@ const TTSPanel = ({
   bookKey,
   ttsLang,
   isPlaying,
+  isSynthesizing,
   timeoutOption,
   timeoutTimestamp,
+  preparedAudioState,
   onTogglePlay,
   onBackward,
   onForward,
+  onPrepareSectionAudio,
+  onDeletePreparedSectionAudio,
   onSetRate,
   onGetVoices,
   onSetVoice,
@@ -201,6 +209,15 @@ const TTSPanel = ({
   }, [ttsLang]);
 
   const timeoutOptions = getTTSTimeoutOptions(_);
+  const isPreparingSectionAudio = preparedAudioState.status === 'generating';
+  const preparedAudioLabel = isPreparingSectionAudio
+    ? _('Generating audio {{generated}}/{{total}}', {
+        generated: preparedAudioState.generated ?? 0,
+        total: preparedAudioState.total ?? 0,
+      })
+    : preparedAudioState.status === 'ready'
+      ? _('Regenerate Audio')
+      : _('Prepare Section Audio');
 
   return (
     <div className='flex w-full flex-col items-center justify-center gap-2 rounded-2xl px-4 pt-4 sm:gap-1'>
@@ -245,10 +262,12 @@ const TTSPanel = ({
         <button
           onClick={onTogglePlay}
           className='rounded-full p-1 transition-transform duration-200 hover:scale-105'
-          title={isPlaying ? _('Pause') : _('Play')}
-          aria-label={isPlaying ? _('Pause') : _('Play')}
+          title={isSynthesizing ? _('Loading') : isPlaying ? _('Pause') : _('Play')}
+          aria-label={isSynthesizing ? _('Loading') : isPlaying ? _('Pause') : _('Play')}
         >
-          {isPlaying ? (
+          {isSynthesizing ? (
+            <span className='loading loading-spinner text-primary block h-9 w-9' />
+          ) : isPlaying ? (
             <MdPauseCircle size={iconSize48} className='fill-primary' />
           ) : (
             <MdPlayCircle size={iconSize48} className='fill-primary' />
@@ -375,6 +394,36 @@ const TTSPanel = ({
             })}
           </ul>
         </div>
+      </div>
+      <div className='flex min-h-8 w-full flex-col items-center gap-1'>
+        <div className='flex w-full items-center justify-center gap-2'>
+          <button
+            className={clsx('btn btn-primary btn-xs min-h-7 flex-1 rounded-md', {
+              'btn-disabled': isPreparingSectionAudio,
+            })}
+            disabled={isPreparingSectionAudio}
+            onClick={onPrepareSectionAudio}
+          >
+            {isPreparingSectionAudio && <span className='loading loading-spinner h-3 w-3' />}
+            <span className='truncate'>{preparedAudioLabel}</span>
+          </button>
+          {preparedAudioState.status === 'ready' && (
+            <button
+              className='btn btn-ghost btn-xs min-h-7 rounded-md'
+              onClick={onDeletePreparedSectionAudio}
+            >
+              {_('Delete')}
+            </button>
+          )}
+        </div>
+        {preparedAudioState.status === 'ready' && (
+          <div className='text-success h-4 max-w-full truncate text-xs'>{_('Audio ready')}</div>
+        )}
+        {preparedAudioState.status === 'error' && (
+          <div className='text-error h-4 max-w-full truncate text-xs'>
+            {preparedAudioState.error || _('Audio generation failed')}
+          </div>
+        )}
       </div>
       <div className='flex h-4 items-center justify-center opacity-60 transition-transform duration-200 hover:scale-105 hover:opacity-100'>
         <button
