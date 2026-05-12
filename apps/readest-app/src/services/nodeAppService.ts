@@ -93,6 +93,11 @@ function getTempDir(): string {
   return nodePath.join(os.tmpdir(), APP_NAME);
 }
 
+function joinFsPath(...parts: string[]): string {
+  const nonEmptyParts = parts.filter((part) => part.length > 0);
+  return nonEmptyParts.length > 0 ? nodePath.join(...nonEmptyParts) : '';
+}
+
 // Path resolver matching nativeAppService's getPathResolver pattern.
 // When customRootDir is set, Settings/Data/Books/Fonts/Images all resolve under it.
 // Otherwise they use standard system directories.
@@ -109,7 +114,7 @@ const getPathResolver = ({ customRootDir }: { customRootDir?: string } = {}) => 
           'Dictionaries',
         ];
         const leafDir = dataDirs.includes(base) ? '' : base;
-        return leafDir ? `${customRootDir}/${leafDir}` : customRootDir!;
+        return leafDir ? nodePath.join(customRootDir!, leafDir) : customRootDir!;
       }
     : undefined;
 
@@ -120,7 +125,7 @@ const getPathResolver = ({ customRootDir }: { customRootDir?: string } = {}) => 
         return {
           baseDir: 0,
           basePrefix: async () => custom ?? getAppConfigDir(),
-          fp: custom ? `${custom}${fp ? `/${fp}` : ''}` : fp,
+          fp: custom ? joinFsPath(custom, fp) : fp,
           base,
         };
       case 'Cache':
@@ -134,16 +139,14 @@ const getPathResolver = ({ customRootDir }: { customRootDir?: string } = {}) => 
         return {
           baseDir: 0,
           basePrefix: async () => custom ?? getAppLogDir(),
-          fp: custom ? `${custom}${fp ? `/${fp}` : ''}` : fp,
+          fp: custom ? joinFsPath(custom, fp) : fp,
           base,
         };
       case 'Data':
         return {
           baseDir: 0,
           basePrefix: async () => custom ?? getAppDataDir(),
-          fp: custom
-            ? `${custom}/${DATA_SUBDIR}${fp ? `/${fp}` : ''}`
-            : `${DATA_SUBDIR}${fp ? `/${fp}` : ''}`,
+          fp: custom ? joinFsPath(custom, DATA_SUBDIR, fp) : joinFsPath(DATA_SUBDIR, fp),
           base,
         };
       case 'Books':
@@ -151,8 +154,8 @@ const getPathResolver = ({ customRootDir }: { customRootDir?: string } = {}) => 
           baseDir: 0,
           basePrefix: async () => custom ?? getAppDataDir(),
           fp: custom
-            ? `${custom}/${LOCAL_BOOKS_SUBDIR}${fp ? `/${fp}` : ''}`
-            : `${LOCAL_BOOKS_SUBDIR}${fp ? `/${fp}` : ''}`,
+            ? joinFsPath(custom, LOCAL_BOOKS_SUBDIR, fp)
+            : joinFsPath(LOCAL_BOOKS_SUBDIR, fp),
           base,
         };
       case 'Fonts':
@@ -160,8 +163,8 @@ const getPathResolver = ({ customRootDir }: { customRootDir?: string } = {}) => 
           baseDir: 0,
           basePrefix: async () => custom ?? getAppDataDir(),
           fp: custom
-            ? `${custom}/${LOCAL_FONTS_SUBDIR}${fp ? `/${fp}` : ''}`
-            : `${LOCAL_FONTS_SUBDIR}${fp ? `/${fp}` : ''}`,
+            ? joinFsPath(custom, LOCAL_FONTS_SUBDIR, fp)
+            : joinFsPath(LOCAL_FONTS_SUBDIR, fp),
           base,
         };
       case 'Images':
@@ -169,8 +172,8 @@ const getPathResolver = ({ customRootDir }: { customRootDir?: string } = {}) => 
           baseDir: 0,
           basePrefix: async () => custom ?? getAppDataDir(),
           fp: custom
-            ? `${custom}/${LOCAL_IMAGES_SUBDIR}${fp ? `/${fp}` : ''}`
-            : `${LOCAL_IMAGES_SUBDIR}${fp ? `/${fp}` : ''}`,
+            ? joinFsPath(custom, LOCAL_IMAGES_SUBDIR, fp)
+            : joinFsPath(LOCAL_IMAGES_SUBDIR, fp),
           base,
         };
       case 'Dictionaries':
@@ -178,8 +181,8 @@ const getPathResolver = ({ customRootDir }: { customRootDir?: string } = {}) => 
           baseDir: 0,
           basePrefix: async () => custom ?? getAppDataDir(),
           fp: custom
-            ? `${custom}/${LOCAL_DICTIONARIES_SUBDIR}${fp ? `/${fp}` : ''}`
-            : `${LOCAL_DICTIONARIES_SUBDIR}${fp ? `/${fp}` : ''}`,
+            ? joinFsPath(custom, LOCAL_DICTIONARIES_SUBDIR, fp)
+            : joinFsPath(LOCAL_DICTIONARIES_SUBDIR, fp),
           base,
         };
       case 'None':
@@ -204,9 +207,10 @@ const getPathResolver = ({ customRootDir }: { customRootDir?: string } = {}) => 
 // Resolve an fp from resolvePath to an absolute path.
 // When customRootDir is set, fp is already absolute; otherwise join with the base prefix.
 async function toAbsolute(resolved: ResolvedPath): Promise<string> {
-  if (nodePath.isAbsolute(resolved.fp)) return resolved.fp;
-  const prefix = (await resolved.basePrefix()).replace(/\/+$/, '');
-  return resolved.fp ? nodePath.join(prefix, resolved.fp) : prefix;
+  if (nodePath.isAbsolute(resolved.fp)) return nodePath.normalize(resolved.fp);
+  const prefix = await resolved.basePrefix();
+  if (!prefix) return resolved.fp ? nodePath.normalize(resolved.fp) : '';
+  return resolved.fp ? nodePath.join(prefix, resolved.fp) : nodePath.normalize(prefix);
 }
 
 export const nodeFileSystem: FileSystem = {
@@ -368,6 +372,11 @@ export class NodeAppService extends BaseAppService {
   async setCustomRootDir(customRootDir: string): Promise<void> {
     this.fs.resolvePath = getPathResolver({ customRootDir: nodePath.resolve(customRootDir) });
     await this.prepareBooksDir();
+  }
+
+  override async resolveFilePath(filePath: string, base: BaseDir): Promise<string> {
+    const prefix = await this.fs.getPrefix(base);
+    return filePath ? nodePath.join(prefix, filePath) : prefix;
   }
 
   async selectDirectory(): Promise<string> {
