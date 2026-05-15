@@ -33,6 +33,7 @@ COPY --from=dependencies /app/apps/readest-app/public/vendor /app/apps/readest-a
 COPY --from=dependencies /app/packages/foliate-js/node_modules /app/packages/foliate-js/node_modules
 COPY . .
 WORKDIR /app/apps/readest-app
+ENV NODE_OPTIONS="--max-old-space-size=4096"
 RUN pnpm build-web
 
 FROM build as production-stage
