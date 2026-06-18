@@ -1,2 +1,59 @@
-pnpm -C apps/readest-app lint
-pnpm -C apps/readest-app test
+#!/usr/bin/env sh
+REPO_ROOT="$(CDPATH='' cd "$(dirname "$0")/.." && pwd)"
+# shellcheck source=ensure-pnpm.sh
+. "$REPO_ROOT/.husky/ensure-pnpm.sh" || exit $?
+cd "$REPO_ROOT" || exit 1
+PNPM_VER="${PNPM_BOOTSTRAP_VER:-10.33.0}"
+
+READEST="$REPO_ROOT/apps/readest-app"
+
+readest_app_root_win() {
+	case "$(uname -s 2>/dev/null)" in
+	MINGW* | MSYS*)
+		CDPATH='' cd "$READEST" && pwd -W
+		;;
+	CYGWIN*)
+		cygpath -w "$READEST" 2>/dev/null
+		;;
+	esac
+}
+
+# Parallels: pnpm/Node resolve hooks to \\Mac\... UNC; Node cannot load tsgo.js from UNC.
+# Use cmd.exe with a drive-letter cwd (pwd -W). Do not require .cmd shims — pnpm layouts vary.
+case "$(uname -s 2>/dev/null)" in
+MINGW* | MSYS* | CYGWIN*)
+	READEST_WIN="$(readest_app_root_win)"
+	if [ -z "$READEST_WIN" ] && command -v cygpath >/dev/null 2>&1; then
+		READEST_WIN="$(cygpath -w "$READEST" 2>/dev/null)"
+	fi
+	TSGO_JS="$READEST/node_modules/@typescript/native-preview/bin/tsgo.js"
+	if [ -n "$READEST_WIN" ] && [ -f "$TSGO_JS" ]; then
+		run_cmd() {
+			cmd.exe //c "cd /d \"$READEST_WIN\" && $1" || exit $?
+		}
+		if [ -n "$HUSKY_PNPM_VIA_NPX" ]; then
+			PE="npx --yes \"pnpm@${PNPM_VER}\" exec"
+		else
+			PE="pnpm exec"
+		fi
+		run_cmd "node node_modules\\@typescript\\native-preview\\bin\\tsgo.js --noEmit"
+		run_cmd "$PE biome check ."
+		run_cmd "$PE dotenv -e .env -e .env.test.local -- vitest"
+		exit 0
+	fi
+	if [ -n "$READEST_WIN" ] && [ ! -f "$TSGO_JS" ]; then
+		echo "husky: missing $TSGO_JS — run pnpm install" >&2
+		exit 1
+	fi
+	;;
+esac
+
+if [ -n "$HUSKY_PNPM_VIA_NPX" ]; then
+	npx --yes "pnpm@${PNPM_VER}" -C apps/readest-app exec tsgo --noEmit || exit 1
+	npx --yes "pnpm@${PNPM_VER}" -C apps/readest-app exec biome check . || exit 1
+	npx --yes "pnpm@${PNPM_VER}" -C apps/readest-app exec dotenv -e .env -e .env.test.local -- vitest || exit 1
+else
+	pnpm -C apps/readest-app exec tsgo --noEmit || exit 1
+	pnpm -C apps/readest-app exec biome check . || exit 1
+	pnpm -C apps/readest-app exec dotenv -e .env -e .env.test.local -- vitest || exit 1
+fi

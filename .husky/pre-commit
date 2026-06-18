@@ -1,1 +1,11 @@
-pnpm exec lint-staged
+#!/usr/bin/env sh
+REPO_ROOT="$(CDPATH='' cd "$(dirname "$0")/.." && pwd)"
+# shellcheck source=ensure-pnpm.sh
+. "$REPO_ROOT/.husky/ensure-pnpm.sh" || exit $?
+cd "$REPO_ROOT" || exit 1
+PNPM_VER="${PNPM_BOOTSTRAP_VER:-10.33.0}"
+if [ -n "$HUSKY_PNPM_VIA_NPX" ]; then
+	npx --yes "pnpm@${PNPM_VER}" exec lint-staged
+else
+	pnpm exec lint-staged
+fi

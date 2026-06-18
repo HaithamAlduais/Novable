@@ -77,6 +77,7 @@ import {
 import Spinner from '@/components/Spinner';
 import LibraryHeader from './components/LibraryHeader';
 import Bookshelf from './components/Bookshelf';
+import LibraryFullSearchPanel from './components/LibraryFullSearchPanel';
 import GroupHeader from './components/GroupHeader';
 import useShortcuts from '@/hooks/useShortcuts';
 import DropIndicator from '@/components/DropIndicator';
@@ -972,6 +973,9 @@ const LibraryPageContent = ({ searchParams }: { searchParams: ReadonlyURLSearchP
               }}
             >
               <DropIndicator />
+              <div className='px-4 pb-1 sm:px-2'>
+                <LibraryFullSearchPanel />
+              </div>
               <Bookshelf
                 libraryBooks={libraryBooks}
                 isSelectMode={isSelectMode}
